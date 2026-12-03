@@ -24,9 +24,9 @@ for sim {
     return simTicks;
 }
 
-// A full memory barrier. There is no `else`: on another architecture the C output stops
-// with #error instead of silently doing nothing.
-void fence() effects (unknown read, unknown written)
+// A full memory barrier in assembly (the `fence` builtin does this portably). There is no
+// `else`: on another architecture the C output stops with #error instead of doing nothing.
+void barrier() effects (unknown read, unknown written)
 for aarch64 { asm ("dmb ish" : : : "memory"); }
 for x86_64 { asm ("mfence" : : : "memory"); }
 for sim { }

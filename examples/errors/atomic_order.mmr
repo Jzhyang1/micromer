@@ -1,0 +1,3 @@
+// expect: 'release' isn't a valid ordering for 'load'
+#include "inc/atomic_order.dmmr"
+usize_t main() { return 0; }

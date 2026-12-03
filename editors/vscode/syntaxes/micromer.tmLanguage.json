@@ -50,7 +50,7 @@
         },
         { "name": "storage.type.micromer", "match": "\\b(void|uint8_t|uint16_t|uint32_t|uint64_t|usize_t)\\b" },
         { "name": "storage.modifier.mut.micromer", "match": "\\b(co)?mut\\b" },
-        { "name": "storage.modifier.volatile.micromer", "match": "\\bvolatile\\b" }
+        { "name": "storage.modifier.volatile.micromer", "match": "\\b(volatile|atomic)\\b" }
       ]
     },
     "range": {
@@ -98,7 +98,8 @@
     },
     "functions": {
       "patterns": [
-        { "name": "support.function.builtin.micromer", "match": "\\bprint(?=\\s*\\()" },
+        { "name": "support.function.builtin.micromer", "match": "\\b(print|load|store|exchange|cas|fetch_add|fetch_sub|fetch_and|fetch_or|fetch_xor|fence)(?=\\s*\\()" },
+        { "name": "support.constant.ordering.micromer", "match": "\\b(relaxed|acquire|release|acq_rel|seq_cst)\\b" },
         { "name": "entity.name.function.micromer", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" }
       ]
     },

@@ -1,0 +1,1 @@
+void set(uint32_t atomic mut* p) effects (*p read) { store(p, 1, release); }

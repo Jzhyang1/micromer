@@ -682,8 +682,40 @@ private:
                           l->kind == EK::Deref ? "store through pointer" : "assignment to '" + l->name + "'");
         }
         case EK::Call: return call(e, s);
+        case EK::Atomic: return atomic(e, s);
         }
         return r;
+    }
+
+    // An atomic builtin (only in .dmmr code, which reports nothing and declares its effects).
+    // Other threads may change an atomic at any time, so it and what it returns may be anything
+    // its type allows. An acquiring operation may make other threads' writes visible: forget
+    // what could have changed.
+    Val atomic(const Expr* e, State& s) {
+        auto any = [](const TypeP& t) {
+            Val v;
+            if (t->kind == Type::Int) v.b = rangeOf(t);
+            else v.p.unknown = true;
+            return v;
+        };
+        std::vector<Val> a;
+        for (auto& x : e->args) a.push_back(eval(x.get(), s));
+        if (!a.empty()) {
+            const TypeP& t = e->args[0]->type->base;
+            for (Key k : a[0].p.targets) read(s, k);
+            eff.readUnknown |= a[0].p.unknown;
+            if (e->op != "load") assign(a[0].p, t, any(t), t, s, e->line, "'" + e->op + "'");
+            if (e->op == "cas") {
+                const TypeP& x = e->args[1]->type->base;
+                assign(a[1].p, x, any(x), x, s, e->line, "'cas' expected value");
+            }
+        }
+        for (const std::string& o : e->orders)
+            if (acquires(o)) {
+                clobber(s);
+                break;
+            }
+        return e->type->kind == Type::Void ? Val{} : any(e->type);
     }
 
     // What an lvalue denotes. For an array parameter, that is the caller's array.

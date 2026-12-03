@@ -1,0 +1,5 @@
+// expect: 'x' is atomic; outside a .dmmr file you can only take its address (&x)
+usize_t main() {
+    uint32_t mut atomic x = 0;
+    return x;
+}

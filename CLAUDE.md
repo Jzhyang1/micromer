@@ -126,6 +126,28 @@ indices. Integer literals have type `uint64_t`.
   summary for assembly. Operands are ints or pointers, and outputs must be writable lvalues. The
   analyzer gives outputs their type's whole range (an unknown target for pointers) and treats a
   `"memory"` clobber as reading and writing unknown memory. Template strings are copied verbatim.
+- **Atomics (decided with the user):** `atomic` is a qualifier on ints and pointers, written
+  with `mut`/`volatile` (`Type::atomic`). It is rejected on structs (make the fields atomic), on
+  by-value parameters and on return types. A pointer can neither gain nor lose `atomic` on
+  its pointee, not even an array parameter. `.dmmr` files may convert anything, as usual.
+  - Outside a `.dmmr` file, atomic data can be declared (also as struct fields or array elements) and
+    initialized, but the only other use is `&x`. Pointers to atomics are ordinary values, but
+    can't be dereferenced. `Parser::full` walks each whole expression for this, and
+    `checkAssign` rejects copying a struct with atomic leaves, including by-value arguments.
+    The analyzer therefore never sees an atomic's value in checked code.
+  - In `.dmmr` files, the builtins (`EK::Atomic`, with `op` and `orders`) are `load(p, o)`,
+    `store(p, v, o)`, `exchange(p, v, o)`, `cas(p, &expected, desired, o_ok, o_fail)` (returns
+    0/1; on failure it writes the value it saw to `*expected`), `fetch_add/sub/and/or/xor(p, v, o)`
+    (they wrap and return the old value) and `fence(o)`. Orderings are C11's, and invalid ones
+    are rejected. They are names, not keywords: a declaration with the same name wins. A function
+    that uses them must declare `effects`, as with `asm` (`Parser::opaque`).
+  - Plain reads and writes of atomics are allowed in `.dmmr` files (trusted).
+  - Interpreter: single-threaded, so each builtin is just the operation. C: `atomic` is dropped,
+    and the builtins become `__atomic_*`. Analyzer: operands and results are their type's whole
+    range, and an acquiring ordering `clobber`s.
+  - Lock wrappers should declare `unknown read, unknown written`, so callers forget what other
+    threads may have changed (`examples/hw/sync.dmmr`). Data shared between threads must not be
+    frozen in checked code, because frozen data survives that.
 - **No pointer arithmetic.** Pointers support only `*`, `->`, `=` and comparisons; `p + n`,
   `p - q` and `p[i]` are rejected. So a pointer always points at the start of what its
   target key names, which is what makes `extends` upcasts and the analyzer's targets sound.
@@ -317,9 +339,6 @@ and null dereference.
   indexes.
 - Returning structs by value (pointer fields would need per-field `retOther`/`ret` escapes).
 - Upcasts other than to a frozen base pointer (e.g. `B comut*` to `A mut*`).
-- Atomics (being designed with the user): an `atomic` type qualifier, with orderings on the
-  operations. Bounded atomics allow only store, exchange and CAS, since read-modify-writes can't
-  be range-checked. They are never narrowed or frozen.
 - Check the `sim` arm of a `.dmmr` function against its declared `effects`/`ensures`. It is the
   executable spec of the assembly.
 - `--emit-c`: keep `const` for frozen/read-only pointees, and add temporaries to fix

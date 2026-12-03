@@ -19,6 +19,8 @@
 //   picks what the interpreter runs (`sim`, or else `else`), so a build with -DMMR_SIM behaves
 //   like the interpreter on any host. Then one branch per architecture, then `else` (or #error).
 //   `asm` becomes GCC/Clang extended asm, always volatile.
+// - `atomic` is dropped from types (the slots are aligned anyway); the atomic builtins become
+//   GCC/Clang `__atomic_*` builtins on the plain type.
 // Not reproduced: operand and argument evaluation order (unspecified in C), and the
 // interpreter's runtime errors for division by zero of plain ints and null dereference.
 #include <set>
@@ -327,6 +329,22 @@ private:
             return r + ")";
         }
         case EK::Binary: return binary(e);
+        case EK::Atomic: {
+            auto order = [&](size_t i) {
+                std::string o = e->orders[i];
+                for (char& c : o) c = (char)toupper((unsigned char)c);
+                return "__ATOMIC_" + o;
+            };
+            if (e->op == "fence") return "__atomic_thread_fence(" + order(0) + ")";
+            std::string p = expr(e->args[0].get());
+            const TypeP& t = e->args[0]->type->base;
+            if (e->op == "load") return "__atomic_load_n(" + p + ", " + order(0) + ")";
+            if (e->op == "cas")
+                return "__atomic_compare_exchange_n(" + p + ", " + expr(e->args[1].get()) + ", " + conv(e->args[2].get(), t) +
+                       ", 0, " + order(0) + ", " + order(1) + ")";
+            std::string f = e->op == "store" ? "__atomic_store_n" : e->op == "exchange" ? "__atomic_exchange_n" : "__atomic_" + e->op;
+            return f + "(" + p + ", " + conv(e->args[1].get(), t) + ", " + order(0) + ")";
+        }
         }
         return "?";
     }

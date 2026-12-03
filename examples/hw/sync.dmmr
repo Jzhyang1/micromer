@@ -1,0 +1,26 @@
+// Synchronization primitives. Atomic data can be declared anywhere, but only .dmmr code may
+// operate on it, with the builtins load, store, exchange, cas, fetch_add/sub/and/or/xor and
+// fence, each with a C11 ordering. A function that uses them must declare its `effects`.
+
+struct Spinlock { uint32_t:0:1:1 mut atomic held; };
+
+// Taking or releasing a lock declares `unknown read, unknown written`, so a caller forgets
+// whatever another thread may have changed (everything except its own unshared locals and
+// frozen data). That is what makes the data the lock protects safe to check.
+void lock(Spinlock comut* l) effects (*l read, *l written, unknown read, unknown written) {
+    uint32_t:0:1:1 mut expected = 0;
+    while (!cas(&l->held, &expected, 1, acquire, relaxed)) expected = 0;
+}
+
+void unlock(Spinlock comut* l) effects (*l written, unknown read, unknown written) {
+    store(&l->held, 0, release);
+}
+
+uint32_t:0:1:1 isLocked(Spinlock mut* l) effects (*l read) {
+    return load(&l->held, acquire);
+}
+
+// Returns the new count.
+uint64_t bump(uint64_t atomic comut* c) effects (*c read, *c written) {
+    return fetch_add(c, 1, relaxed) + 1;
+}

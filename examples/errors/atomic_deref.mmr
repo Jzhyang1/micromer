@@ -1,0 +1,4 @@
+// Pointers to atomics can be passed around, but not dereferenced in checked code.
+// expect: this value is atomic; outside a .dmmr file you can only take its address and pass
+uint32_t peek(uint32_t atomic mut* p) { return *p; }
+usize_t main() { return 0; }

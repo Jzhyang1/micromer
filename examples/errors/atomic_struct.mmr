@@ -1,0 +1,4 @@
+// expect: 'atomic' applies to integers and pointers
+struct S { uint32_t mut x; };
+S mut atomic s;
+usize_t main() { return 0; }

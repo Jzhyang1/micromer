@@ -1,0 +1,6 @@
+// expect: cannot convert a pointer to 'atomic' data into one that isn't 'atomic'
+usize_t main() {
+    uint32_t mut atomic x = 0;
+    uint32_t comut* p = &x;
+    return 0;
+}

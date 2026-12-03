@@ -1,0 +1,3 @@
+// expect: 'load' is an atomic operation, which is only allowed in a .dmmr file
+uint32_t mut atomic x = 0;
+usize_t main() { return load(&x, relaxed); }

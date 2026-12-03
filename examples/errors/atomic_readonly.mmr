@@ -1,0 +1,3 @@
+// expect: 'store' writes, so it needs a 'comut' pointer
+#include "inc/atomic_readonly.dmmr"
+usize_t main() { return 0; }

@@ -1,0 +1,7 @@
+// expect: copying a struct Spin isn't atomic: field 'held' is
+struct Spin { uint32_t mut atomic held; };
+usize_t main() {
+    Spin mut a = {0};
+    Spin mut b = a;
+    return 0;
+}

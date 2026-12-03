@@ -1,0 +1,4 @@
+uint32_t take(uint32_t atomic comut* p) effects (*p read, *p written) {
+    uint32_t mut e = 0;
+    return cas(p, &e, 1, release, acquire);
+}

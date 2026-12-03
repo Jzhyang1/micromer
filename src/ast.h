@@ -104,6 +104,9 @@ struct Type {
     // Reads and writes must really happen (memory-mapped I/O). Only the C output uses it; the
     // analysis ignores it.
     bool vol = false;
+    // Shared with other threads (ints and pointers only). Outside a .dmmr file only its address
+    // may be taken (and it may be initialized); .dmmr code uses the atomic builtins on it.
+    bool atomic = false;
     TypeP base;                // Ptr: pointee, Func: return type, Array: element
     uint64_t count = 0;        // Array: number of elements
     bool ref = false;          // Array: a parameter, held by reference (its slot stores the address)
@@ -196,6 +199,9 @@ inline Bound exitOf(const TypeP& ft, size_t i) {
 // exit ranges.
 inline Bound viewOf(const TypeP& ft, size_t i) { return join(rangeOf(ft->params[i]->base), exitOf(ft, i)); }
 
+// Memory orderings of the atomic builtins, as in C11.
+inline bool acquires(const std::string& order) { return order == "acquire" || order == "acq_rel" || order == "seq_cst"; }
+
 inline bool sameBounds(const TypeP& a, const TypeP& b) {
     return a->bounded == b->bounded && (!a->bounded || a->range == b->range);
 }
@@ -206,7 +212,7 @@ inline bool sameBounds(const TypeP& a, const TypeP& b) {
 // function body, not the caller).
 inline bool sameType(const TypeP& a, const TypeP& b, bool checkMut = true, bool checkBounds = true) {
     if (a->kind != b->kind || a->size != b->size) return false;
-    if (checkMut && (a->mut != b->mut || a->comut != b->comut || a->vol != b->vol)) return false;
+    if (checkMut && (a->mut != b->mut || a->comut != b->comut || a->vol != b->vol || a->atomic != b->atomic)) return false;
     if (checkBounds && a->kind == Type::Int && !sameBounds(a, b)) return false;
     if (a->kind == Type::Ptr) return sameType(a->base, b->base);
     if (a->kind == Type::Array) return a->count == b->count && sameType(a->base, b->base);
@@ -236,7 +242,8 @@ inline std::string typeStr(const TypeP& t) {
         s = intName(t->size);
         if (t->bounded) s += ":" + rangeStr(t->range);
         break;
-    case Type::Ptr: return typeStr(t->base) + "*" + (t->comut ? " comut" : t->mut ? " mut" : "") + (t->vol ? " volatile" : "");
+    case Type::Ptr:
+        return typeStr(t->base) + "*" + (t->comut ? " comut" : t->mut ? " mut" : "") + (t->vol ? " volatile" : "") + (t->atomic ? " atomic" : "");
     case Type::Array: return typeStr(t->base) + "[" + std::to_string(t->count) + "]";
     case Type::Func:
         s = typeStr(t->base) + "(";
@@ -247,7 +254,7 @@ inline std::string typeStr(const TypeP& t) {
         return s;
     }
     s += t->comut ? " comut" : t->mut ? " mut" : "";
-    return t->vol ? s + " volatile" : s;
+    return s + (t->vol ? " volatile" : "") + (t->atomic ? " atomic" : "");
 }
 
 // A pointer reachable from a parameter: the parameter itself (a pointer or an array, which
@@ -290,7 +297,7 @@ inline std::string slotLabel(const TypeP& ft, size_t slot, bool pointee = true) 
 
 // ---------- Expressions ----------
 
-enum class EK { Num, Local, Global, Func, Unary, Binary, And, Or, Assign, Call, Deref, AddrOf, In, Index, Member };
+enum class EK { Num, Local, Global, Func, Unary, Binary, And, Or, Assign, Call, Deref, AddrOf, In, Index, Member, Atomic };
 
 struct Expr;
 using ExprP = std::shared_ptr<Expr>;
@@ -306,6 +313,7 @@ struct Expr {
     TypeP test;             // In: the bounded type tested against
     std::string name;       // Local / Global / Func: the identifier; Index / Member: a path for messages
     std::string field;      // Member: the field name
+    std::vector<std::string> orders; // Atomic: memory orderings (`op` is the builtin, `args` its operands)
     int line = 0;
 };
 

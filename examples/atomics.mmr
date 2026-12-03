@@ -1,0 +1,25 @@
+// Atomics in checked code: they can be declared (also as struct fields) and initialized, but
+// the only thing checked code can do with one is take its address and hand it to trusted code
+// (hw/sync.dmmr). The analyzer never sees an atomic's value, so it can't keep a stale one.
+#include "hw/sync.dmmr"
+
+uint64_t mut atomic hits = 0;
+uint32_t:0:100:1 mut shared = 0;    // protected by the lock
+
+void work(Spinlock comut* l, uint64_t atomic comut* h) {
+    lock(l);                        // forgets `shared`: another thread may have changed it
+    if (shared < 100) shared = shared + 1;
+    unlock(l);
+    bump(h);
+}
+
+usize_t main() {
+    Spinlock mut l = {0};           // declared in a serial block, locked through trusted code
+    work(&l, &hits);
+    work(&l, &hits);
+    print(shared);                  // 2
+    print(isLocked(&l));            // 0
+    uint64_t atomic comut* h = &hits; // pointers to atomics are ordinary values
+    print(bump(h));                 // 3
+    return 0;
+}

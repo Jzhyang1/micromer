@@ -178,9 +178,32 @@ private:
             return call(fn & ~FUNC_TAG, args);
         }
         case EK::Binary: return binary(e);
+        case EK::Atomic: return atomic(e);
         case EK::In: return e->test->range.contains(eval(e->a.get()));
         }
         return 0;
+    }
+
+    // Single-threaded, so every atomic operation is just the operation. Operands are evaluated
+    // first, like a call's arguments.
+    uint64_t atomic(const Expr* e) {
+        if (e->op == "fence") return 0;
+        std::vector<uint64_t> a;
+        for (auto& x : e->args) a.push_back(eval(x.get()));
+        int size = sizeOf(e->args[0]->type->base);
+        uint64_t p = a[0], old = load(p, size);
+        const std::string& op = e->op;
+        if (op == "load") return old;
+        if (op == "cas") {
+            if (old == load(a[1], size)) return store(p, size, mask(a[2], size)), 1;
+            store(a[1], size, old); // the value seen instead
+            return 0;
+        }
+        uint64_t v = a[1];
+        uint64_t r = op == "fetch_add" ? old + v : op == "fetch_sub" ? old - v : op == "fetch_and" ? old & v
+                   : op == "fetch_or"  ? old | v : op == "fetch_xor" ? old ^ v : v; // store, exchange
+        store(p, size, mask(r, size));
+        return op == "store" ? 0 : old;
     }
 
     uint64_t binary(const Expr* e) {

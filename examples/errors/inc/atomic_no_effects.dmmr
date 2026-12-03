@@ -1,0 +1,1 @@
+uint32_t peek(uint32_t atomic mut* p) { return load(p, acquire); }

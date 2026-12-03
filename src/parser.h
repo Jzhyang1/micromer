@@ -59,7 +59,7 @@ private:
     uint64_t frameTop = 0;  // next free local slot in the current function
     uint64_t globalTop = 8; // address 0 stays reserved for null
     std::string curEnv;     // the specialization being parsed (`sim`, an architecture, `else`), or empty
-    bool hasAsm = false;    // the current function uses `asm`
+    std::string opaque;     // what makes the current function's effects uncomputable ('asm', atomics), if anything
     std::map<std::string, std::shared_ptr<StructDef>> structDefs;
 
     // ----- token helpers -----
@@ -78,7 +78,7 @@ private:
     static bool isBuiltinWord(const Token& t) {
         static const std::set<std::string> kws = {"void", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "usize_t", "struct",
                                                   "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures", "effects",
-                                                  "for", "asm"};
+                                                  "for", "asm", "atomic"};
         return t.kind == Token::Ident && kws.count(t.text);
     }
     // `struct Foo` is also available as plain `Foo` once Foo has been mentioned.
@@ -207,6 +207,11 @@ private:
             if (accept("volatile")) {
                 if (t->vol) error("duplicate 'volatile'");
                 t->vol = true;
+            } else if (accept("atomic")) {
+                if (t->atomic) error("duplicate 'atomic'");
+                if (t->kind != Type::Int && t->kind != Type::Ptr)
+                    error("'atomic' applies to integers and pointers; make the struct's fields atomic instead");
+                t->atomic = true;
             } else if (is("mut") || is("comut")) {
                 if (t->mut) error("'" + peek().text + "' after '" + (t->comut ? "comut" : "mut") + "'");
                 t->mut = true;
@@ -253,6 +258,7 @@ private:
             return a;
         }
         if (!accept("(")) return ret;
+        if (ret->atomic) error("a function can't return an 'atomic' value");
         auto fn = makeType(Type::Func, 0, ret);
         std::vector<std::string> names;
         if (is("void") && peek(1).text == ")") pos++;
@@ -261,6 +267,7 @@ private:
             std::string n;
             TypeP pt = validate(declarator(baseType(), &n));
             if (pt->comut) error("'comut' only applies to what a pointer or array parameter refers to");
+            if (pt->atomic) error("a parameter can't be 'atomic' itself; pass a pointer to the atomic data");
             if (pt->kind == Type::Array) { // passed by reference, like a pointer that keeps its size
                 pt = std::make_shared<Type>(*pt);
                 pt->ref = true;
@@ -401,6 +408,7 @@ private:
             if (s->kind != Type::Array || s->count != dst->count || !sameType(dst->base, s->base, false, false))
                 error("expected an array " + typeStr(dst) + " but found " + typeStr(s));
             if (s->base->vol && !dst->base->vol) error("cannot pass a 'volatile' array to a parameter that isn't 'volatile'");
+            if (s->base->atomic != dst->base->atomic) error("an array parameter must be 'atomic' exactly when the array is");
             bool own = ownStorage(src), writable = own ? s->base->mut : s->base->comut;
             if (dst->base->comut && !writable) error("cannot pass a read-only array to a 'comut' array parameter");
             if (!dst->base->mut && s->base->mut && own) return; // freezes the caller's array for the call
@@ -411,6 +419,11 @@ private:
         if (dst->kind == Type::Struct) { // a copy
             if (s->kind != Type::Struct || s->def != dst->def)
                 error("expected " + typeStr(withMut(dst, false)) + " but found " + typeStr(withMut(s, false)));
+            if (!dangerous(prevLine()))
+                for (const Leaf& l : leaves(s))
+                    if (l.type->atomic)
+                        error("copying a " + typeStr(withMut(s, false)) + " isn't atomic: field '" + l.path.substr(1) +
+                              "' is; pass a pointer to it instead");
             return;
         }
         val(src);
@@ -424,6 +437,9 @@ private:
             const TypeP &d = dst->base, &b = s->base;
             if (d->comut && !b->comut) error("cannot convert a read-only pointer into a 'comut' one");
             if (b->vol && !d->vol) error("cannot convert a pointer to 'volatile' data into one that isn't 'volatile'");
+            if (b->atomic != d->atomic)
+                error(b->atomic ? "cannot convert a pointer to 'atomic' data into one that isn't 'atomic'"
+                                : "cannot convert a pointer to data that isn't 'atomic' into an 'atomic' one");
             if (!d->mut && b->mut && src->kind != EK::AddrOf)
                 error("a frozen 'T*' pointer can only be made from &x, which freezes x; this data may still change");
             // Ranges of the pointee are checked by the analyzer, which knows what it points to.
@@ -471,13 +487,13 @@ private:
             scopes.back()[paramNames[i]] = {Sym::Local, t->params[i], frameTop};
             frameTop += storageOf(t->params[i]); // a struct is copied in whole
         }
-        hasAsm = false;
+        opaque.clear();
         StmtP body;
         if (is("for")) body = specializations(name);
         else expect("{"), body = block();
         scopes.pop_back();
-        if (hasAsm && !t->effects)
-            throw std::runtime_error(lineStr(line) + ": '" + name + "' uses 'asm', so it must declare what it does with 'effects (...)'");
+        if (!opaque.empty() && !t->effects)
+            throw std::runtime_error(lineStr(line) + ": '" + name + "' uses " + opaque + ", so it must declare what it does with 'effects (...)'");
         prog.funcs[idx].body = body;
         prog.funcs[idx].frameSize = frameTop;
         curFn = -1;
@@ -523,7 +539,7 @@ private:
         if (!dangerous(s->line)) error("inline 'asm' is only allowed in a .dmmr file");
         if (curEnv.empty() || curEnv == "sim" || curEnv == "else")
             error("'asm' only belongs in an architecture's body, such as 'for aarch64 { ... }'; the 'sim' and 'else' bodies must be plain micromer");
-        hasAsm = true;
+        opaque = "'asm'";
         accept("volatile");
         expect("(");
         if (peek().kind != Token::Str) error("expected the assembly template as a string");
@@ -574,7 +590,7 @@ private:
             if (t->kind == Type::Array || (t->kind == Type::Struct && is("{"))) {
                 initializer(t, 0, 0, "", s->init);
             } else {
-                s->e = expr();
+                s->e = full(expr());
                 checkAssign(t, s->e);
             }
         }
@@ -591,7 +607,7 @@ private:
     // braces. `leaf` is the offset within the first element of every enclosing array.
     void initializer(const TypeP& t, uint64_t off, uint64_t leaf, const std::string& path, std::vector<Init>& out) {
         if (t->kind != Type::Array && t->kind != Type::Struct) {
-            ExprP e = assignment();
+            ExprP e = full(assignment());
             checkAssign(t, e);
             out.push_back({off, leaf, t, e, path});
             return;
@@ -644,7 +660,7 @@ private:
         if (accept("if")) {
             auto s = stmt(SK::If);
             expect("(");
-            s->e = val(expr());
+            s->e = full(val(expr()));
             expect(")");
             s->then = statement();
             if (accept("else")) s->els = statement();
@@ -653,7 +669,7 @@ private:
         if (accept("while")) {
             auto s = stmt(SK::While);
             expect("(");
-            s->e = val(expr());
+            s->e = full(val(expr()));
             expect(")");
             s->then = statement();
             return s;
@@ -662,7 +678,7 @@ private:
             auto s = stmt(SK::Return);
             TypeP ret = prog.funcs[curFn].type->base;
             if (!is(";")) {
-                s->e = expr();
+                s->e = full(expr());
                 if (ret->kind == Type::Void) error("void function cannot return a value");
                 checkAssign(ret, s->e);
             }
@@ -677,7 +693,7 @@ private:
         }
         auto s = stmt(SK::Expr);
         s->line = peek().line;
-        s->e = expr();
+        s->e = full(expr());
         expect(";");
         return s;
     }
@@ -694,8 +710,9 @@ private:
         return e;
     }
 
-    static bool isLvalue(const ExprP& e) {
-        if (e->kind == EK::Member) return isLvalue(e->a);
+    static bool isLvalue(const ExprP& e) { return isLvalue(e.get()); }
+    static bool isLvalue(const Expr* e) {
+        if (e->kind == EK::Member) return isLvalue(e->a.get());
         return e->kind == EK::Local || e->kind == EK::Global || e->kind == EK::Deref || e->kind == EK::Index;
     }
 
@@ -712,6 +729,92 @@ private:
     static bool writable(const ExprP& e) { return ownStorage(e) ? e->type->mut : e->type->comut; }
 
     ExprP expr() { return assignment(); }
+
+    // A whole expression. Outside a .dmmr file, atomic data may only have its address taken:
+    // the analyzer never sees its value, so it can't hold a stale one while other threads
+    // change it.
+    ExprP full(const ExprP& e) {
+        atomics(e.get(), false);
+        return e;
+    }
+    void atomics(const Expr* e, bool addressed) {
+        if (!e) return;
+        if (!addressed && e->type && e->type->atomic && isLvalue(e) && !dangerous(e->line)) {
+            std::string how = e->name.empty() ? "take its address" : "take its address (&" + e->name + ")";
+            throw std::runtime_error(lineStr(e->line) + ": " + (e->name.empty() ? "this value" : "'" + e->name + "'") +
+                                     " is atomic; outside a .dmmr file you can only " + how + " and pass it to trusted code");
+        }
+        atomics(e->a.get(), e->kind == EK::AddrOf);
+        atomics(e->b.get(), false);
+        for (auto& x : e->args) atomics(x.get(), false);
+    }
+
+    // The atomic builtins, for .dmmr code: load(p, o), store(p, v, o), exchange(p, v, o),
+    // cas(p, &expected, desired, o_success, o_failure), fetch_add/sub/and/or/xor(p, v, o) and
+    // fence(o), with C11's orderings. They are names, not keywords: a declaration wins.
+    static bool isAtomicBuiltin(const std::string& n) {
+        static const std::set<std::string> ops = {"load", "store", "exchange", "cas", "fetch_add", "fetch_sub",
+                                                  "fetch_and", "fetch_or", "fetch_xor", "fence"};
+        return ops.count(n) > 0;
+    }
+    ExprP atomicBuiltin(const std::string& op, int line) {
+        if (!dangerous(line))
+            error("'" + op + "' is an atomic operation, which is only allowed in a .dmmr file; pass the atomic's address to trusted code");
+        if (curFn >= 0) opaque = "atomic operations";
+        auto e = mk(EK::Atomic, makeType(Type::Void));
+        e->op = op;
+        auto order = [&](const std::set<std::string>& ok) {
+            static const std::set<std::string> all = {"relaxed", "acquire", "release", "acq_rel", "seq_cst"};
+            std::string o = peek().text;
+            if (!all.count(o)) error("expected a memory ordering (relaxed, acquire, release, acq_rel or seq_cst) but found '" + o + "'");
+            if (!ok.count(o)) error("'" + o + "' isn't a valid ordering for '" + op + "'");
+            pos++;
+            e->orders.push_back(o);
+        };
+        static const std::set<std::string> any = {"relaxed", "acquire", "release", "acq_rel", "seq_cst"};
+        expect("(");
+        if (op == "fence") {
+            order(any);
+            expect(")");
+            return e;
+        }
+        ExprP p = val(assignment());
+        if (p->type->kind != Type::Ptr || !p->type->base->atomic)
+            error("the first operand of '" + op + "' must be a pointer to 'atomic' data");
+        TypeP t = std::make_shared<Type>(*p->type->base); // the value's type
+        t->atomic = t->mut = t->comut = false;
+        e->args.push_back(p);
+        if (op != "load" && !p->type->base->comut) error("'" + op + "' writes, so it needs a 'comut' pointer");
+        if (op.compare(0, 6, "fetch_") == 0 && t->kind != Type::Int) error("'" + op + "' needs an atomic integer");
+        if (op == "cas") {
+            expect(",");
+            ExprP x = val(assignment());
+            if (x->type->kind != Type::Ptr || x->type->base->atomic || !x->type->base->comut ||
+                !sameType(withMut(x->type->base, false), t, false, false))
+                error("the second operand of 'cas' must be a 'comut' pointer to the expected " + typeStr(t) + " (not atomic)");
+            e->args.push_back(x);
+        }
+        if (op != "load") {
+            expect(",");
+            ExprP v = assignment();
+            checkAssign(t, v);
+            e->args.push_back(v);
+        }
+        expect(",");
+        if (op == "load") order({"relaxed", "acquire", "seq_cst"});
+        else if (op == "store") order({"relaxed", "release", "seq_cst"});
+        else order(any);
+        if (op == "cas") { // on failure it only loads, and can't be stronger than on success
+            expect(",");
+            order({"relaxed", "acquire", "seq_cst"});
+            const std::string &ok = e->orders[0], &fail = e->orders[1];
+            if ((fail == "acquire" && !acquires(ok)) || (fail == "seq_cst" && ok != "seq_cst"))
+                error("the failure ordering '" + fail + "' of 'cas' can't be stronger than its success ordering '" + ok + "'");
+        }
+        expect(")");
+        e->type = op == "store" ? makeType(Type::Void) : op == "cas" ? boolType() : t;
+        return e;
+    }
 
     ExprP assignment() {
         ExprP lhs = binary(0);
@@ -881,6 +984,7 @@ private:
                 e->name = name;
                 return e;
             }
+            if (isAtomicBuiltin(name) && is("(")) return atomicBuiltin(name, prevLine());
             pos--;
             error("undeclared identifier '" + name + "'");
         }

@@ -1,0 +1,3 @@
+// expect: a parameter can't be 'atomic' itself; pass a pointer to the atomic data
+void f(uint32_t atomic x) { }
+usize_t main() { return 0; }

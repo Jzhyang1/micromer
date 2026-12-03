@@ -12,7 +12,7 @@ else { return 8; }
 
 usize_t main() {
     uint64_t t0 = cycles();
-    fence();
+    barrier();
     uint64_t t1 = cycles();
     print(t1 - t0);                  // 1 in the simulator
     print(bswap(0x11223344));        // 1144201745 = 0x44332211, on every target
