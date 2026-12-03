@@ -8,6 +8,7 @@
     { "include": "#types" },
     { "include": "#keywords" },
     { "include": "#numbers" },
+    { "include": "#strings" },
     { "include": "#functions" },
     { "include": "#operators" },
     { "include": "#punctuation" }
@@ -62,6 +63,15 @@
       "patterns": [
         { "name": "keyword.control.micromer", "match": "\\b(if|else|while|return)\\b" },
         { "name": "storage.modifier.extends.micromer", "match": "\\bextends\\b" },
+        {
+          "comment": "per-environment bodies: for aarch64 { ... } for sim { ... } else { ... }",
+          "match": "\\b(for)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.for.micromer" },
+            "2": { "name": "entity.name.section.environment.micromer" }
+          }
+        },
+        { "name": "keyword.other.asm.micromer", "match": "\\basm\\b" },
         { "name": "keyword.other.ensures.micromer", "match": "\\bensures\\b" },
         { "name": "keyword.other.effects.micromer", "match": "\\beffects\\b" },
         { "name": "keyword.other.effect.micromer", "match": "\\b(written|read|escapes|returned|into|unknown)\\b(?=\\s*[,)]|\\s+\\*|\\s+into\\b)" },
@@ -81,6 +91,10 @@
         { "name": "constant.numeric.hex.micromer", "match": "\\b0[xX][0-9a-fA-F]+\\b" },
         { "name": "constant.numeric.decimal.micromer", "match": "\\b[0-9]+\\b" }
       ]
+    },
+    "strings": {
+      "comment": "asm templates, constraints and clobbers",
+      "patterns": [{ "name": "string.quoted.double.micromer", "match": "\"[^\"\\n]*\"" }]
     },
     "functions": {
       "patterns": [

@@ -1,0 +1,23 @@
+// Per-environment function bodies and inline assembly (see hw/cpu.dmmr). This file is checked
+// as usual against the trusted declarations there.
+#include "hw/cpu.dmmr"
+
+// Specializations are allowed in checked files too (without `asm`). Every body is checked,
+// and callers see the join of them: here 4:8:4.
+uint32_t:4:8:4 wordBytes()
+for arm { return 4; }
+for riscv32 { return 4; }
+for sim { return 8; }
+else { return 8; }
+
+usize_t main() {
+    uint64_t t0 = cycles();
+    fence();
+    uint64_t t1 = cycles();
+    print(t1 - t0);                  // 1 in the simulator
+    print(bswap(0x11223344));        // 1144201745 = 0x44332211, on every target
+    uint32_t:4:8:4 w = wordBytes();
+    uint32_t:0:2:1 half = w / 4 - 1; // checked: 4:8:4 / 4 is 1:2, minus 1 is 0:1
+    print(half);                     // 1
+    return 0;
+}

@@ -1,0 +1,3 @@
+void f() effects (unknown written)
+for aarch64 { asm ("nop"); }
+for sim { asm ("nop"); }

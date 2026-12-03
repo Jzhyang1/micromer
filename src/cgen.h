@@ -15,6 +15,10 @@
 //   interpreter's exit code.
 // - `struct Foo extends Bar` embeds Bar as Foo's first member `mmr_base`. Inherited fields
 //   are reached through it, and Foo* -> Bar* becomes &p->mmr_base (well-defined in C).
+// - A specialized function (`for <env> { ... }`) becomes an #if chain. MMR_SIM comes first and
+//   picks what the interpreter runs (`sim`, or else `else`), so a build with -DMMR_SIM behaves
+//   like the interpreter on any host. Then one branch per architecture, then `else` (or #error).
+//   `asm` becomes GCC/Clang extended asm, always volatile.
 // Not reproduced: operand and argument evaluation order (unspecified in C), and the
 // interpreter's runtime errors for division by zero of plain ints and null dereference.
 #include <set>
@@ -229,6 +233,51 @@ private:
         case SK::Return:
             out << pad(depth) << "return" << (s->e ? " " + conv(s->e.get(), fn->type->base) : "") << ";\n";
             return;
+        case SK::Env: {
+            auto arm = [&](const std::string& e) -> const Stmt* {
+                for (size_t i = 0; i < s->envs.size(); i++)
+                    if (s->envs[i] == e) return s->body[i].get();
+                return nullptr;
+            };
+            auto emit = [&](const Stmt* b, const std::string& what) {
+                if (!b) {
+                    out << "#error \"micromer: '" << fn->name << "' has no body " << what << "\"\n";
+                    return;
+                }
+                out << pad(depth);
+                block(b, depth);
+                out << "\n";
+            };
+            out << "#if defined(MMR_SIM)\n";
+            emit(arm("sim") ? arm("sim") : arm("else"), "for the simulator");
+            for (auto& [name, cond] : architectures())
+                if (arm(name)) {
+                    out << "#elif " << cond << "\n";
+                    emit(arm(name), "");
+                }
+            out << "#else\n";
+            emit(arm("else"), "for this target");
+            out << "#endif\n";
+            return;
+        }
+        case SK::Asm: {
+            auto quote = [](const std::string& x) { return "\"" + x + "\""; };
+            auto ops = [&](const std::vector<AsmOperand>& v) {
+                std::string r;
+                for (size_t i = 0; i < v.size(); i++) r += (i ? ", " : " ") + quote(v[i].constraint) + "(" + expr(v[i].e.get()) + ")";
+                return r;
+            };
+            out << pad(depth) << "__asm__ volatile (";
+            for (size_t i = 0; i < s->text.size(); i++) out << (i ? " " : "") << quote(s->text[i]);
+            if (!s->outs.empty() || !s->ins.empty() || !s->clobbers.empty()) out << " :" << ops(s->outs);
+            if (!s->ins.empty() || !s->clobbers.empty()) out << " :" << ops(s->ins);
+            if (!s->clobbers.empty()) {
+                out << " :";
+                for (size_t i = 0; i < s->clobbers.size(); i++) out << (i ? ", " : " ") << quote(s->clobbers[i]);
+            }
+            out << ");\n";
+            return;
+        }
         }
     }
 

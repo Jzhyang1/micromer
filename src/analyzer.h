@@ -282,6 +282,31 @@ private:
             return;
         }
         case SK::While: loop(st, s); return;
+        case SK::Env: { // any one of the bodies may be the one that runs: check them all and join
+            State out = s;
+            out.live = false;
+            for (auto& b : st->body) {
+                State t = s;
+                exec(b.get(), t);
+                out = join(out, t);
+            }
+            s = out;
+            return;
+        }
+        case SK::Asm: { // opaque (and only in trusted code): outputs may become anything their type allows
+            for (auto& in : st->ins) eval(in.e.get(), s);
+            for (auto& o : st->outs) {
+                Val v;
+                if (o.e->type->kind == Type::Int) v.b = rangeOf(o.e->type);
+                else v.p.unknown = true;
+                assign(addressOf(o.e.get(), s), o.e->type, v, o.e->type, s, st->line, "'asm' output");
+            }
+            if (std::find(st->clobbers.begin(), st->clobbers.end(), "memory") != st->clobbers.end()) {
+                eff.writeUnknown = eff.readUnknown = true;
+                clobber(s);
+            }
+            return;
+        }
         case SK::Return: {
             if (st->e) {
                 Val v = eval(st->e.get(), s);

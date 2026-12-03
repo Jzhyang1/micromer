@@ -1,0 +1,3 @@
+// expect: an 'asm' output must be writable
+#include "inc/asm_readonly.dmmr"
+usize_t main() { return f(); }

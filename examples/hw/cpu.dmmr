@@ -1,0 +1,43 @@
+// Inline assembly, wrapped in small trusted functions. `asm` is only allowed in a .dmmr file,
+// and only in an architecture's body. Each function picks one body per environment, like
+// #if/#elif/#else: `sim` is what the interpreter runs (and C built with -DMMR_SIM), `else`
+// is the portable fallback. A function with `asm` must declare its `effects`, which are
+// trusted here: they cover every body.
+
+uint64_t mut simTicks = 0; // the simulator's clock
+
+// A free-running cycle counter. The simulator ticks once per read.
+uint64_t cycles() effects (unknown read, simTicks read, simTicks written)
+for aarch64 {
+    uint64_t mut r = 0;
+    asm volatile ("mrs %0, cntvct_el0" : "=r"(r));
+    return r;
+}
+for x86_64 {
+    uint32_t mut lo = 0;
+    uint32_t mut hi = 0;
+    asm ("rdtsc" : "=a"(lo), "=d"(hi));
+    return lo | hi << 32;
+}
+for sim {
+    simTicks = simTicks + 1;
+    return simTicks;
+}
+
+// A full memory barrier. There is no `else`: on another architecture the C output stops
+// with #error instead of silently doing nothing.
+void fence() effects (unknown read, unknown written)
+for aarch64 { asm ("dmb ish" : : : "memory"); }
+for x86_64 { asm ("mfence" : : : "memory"); }
+for sim { }
+
+// Byte-swaps with an instruction where there is one; elsewhere, plain micromer.
+uint32_t bswap(uint32_t x) effects ()
+for aarch64 {
+    uint32_t mut r = 0;
+    asm ("rev %w0, %w1" : "=r"(r) : "r"(x));
+    return r;
+}
+else {
+    return (x >> 24) | ((x >> 8) & 0xff00) | ((x << 8) & 0xff0000) | (x << 24);
+}

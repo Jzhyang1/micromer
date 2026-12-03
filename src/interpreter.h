@@ -111,6 +111,13 @@ private:
         case SK::Return:
             ret = s->e ? eval(s->e.get()) : 0;
             return true;
+        case SK::Env: { // the simulator's own body, or else the portable fallback
+            for (const char* want : {"sim", "else"})
+                for (size_t i = 0; i < s->envs.size(); i++)
+                    if (s->envs[i] == want) return exec(s->body[i].get(), ret);
+            throw std::runtime_error(lineStr(s->line) + ": this function has no body for the interpreter; add 'for sim { ... }' or 'else { ... }'");
+        }
+        case SK::Asm: throw std::runtime_error("inline assembly can't run in the interpreter"); // only in architecture bodies
         }
         return false;
     }

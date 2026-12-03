@@ -106,6 +106,26 @@ indices. Integer literals have type `uint64_t`.
   - Code in a normal file that uses a `.dmmr` declaration is checked against it as usual.
   - The interpreter keeps addresses beyond its memory in a sparse `device` map (reads give
     the last write, or 0). `--emit-c` casts such conversions through `uintptr_t`.
+- **Per-environment bodies (decided with the user):** a definition may give one body per
+  environment instead of one block, chosen like `#if/#elif/#else`:
+  `uint64_t cycles() effects (...) for aarch64 { ... } for sim { ... } else { ... }`.
+  Environments are `sim` (the interpreter) and the architectures in `architectures()` (ast.h,
+  with their C preprocessor conditions). `else` is the portable fallback and comes last. The body
+  is a Block holding one `SK::Env` statement (`body` = arms, `envs` = their names).
+  - The interpreter runs `sim`, or else `else`, or fails at runtime if there is neither.
+  - The analyzer checks every arm from the same state and joins them, so callers see the union.
+    Arms are allowed in normal files too, where every arm is checked.
+  - `--emit-c` writes `#if defined(MMR_SIM)` (what the interpreter runs) first, then one
+    `#elif` per architecture, then `#else` (the `else` arm, or `#error`). `tests/run.sh`
+    compiles for the host, which checks the host architecture's arm, and runs a `-DMMR_SIM`
+    build, so that build models the interpreter.
+- **Inline `asm`:** `asm [volatile] ("template" : "=r"(out), ... : "r"(in), ... : "memory", ...);`,
+  using GCC extended-asm syntax and emitted as `__asm__ volatile`. It is only allowed in a `.dmmr`
+  file and only in an architecture's arm, never in `sim` or `else`, so the interpreter never
+  meets one. A function that uses it must declare `effects (...)`, because nothing can compute a
+  summary for assembly. Operands are ints or pointers, and outputs must be writable lvalues. The
+  analyzer gives outputs their type's whole range (an unknown target for pointers) and treats a
+  `"memory"` clobber as reading and writing unknown memory. Template strings are copied verbatim.
 - **No pointer arithmetic.** Pointers support only `*`, `->`, `=` and comparisons; `p + n`,
   `p - q` and `p[i]` are rejected. So a pointer always points at the start of what its
   target key names, which is what makes `extends` upcasts and the analyzer's targets sound.
@@ -297,6 +317,11 @@ and null dereference.
   indexes.
 - Returning structs by value (pointer fields would need per-field `retOther`/`ret` escapes).
 - Upcasts other than to a frozen base pointer (e.g. `B comut*` to `A mut*`).
+- Atomics (being designed with the user): an `atomic` type qualifier, with orderings on the
+  operations. Bounded atomics allow only store, exchange and CAS, since read-modify-writes can't
+  be range-checked. They are never narrowed or frozen.
+- Check the `sim` arm of a `.dmmr` function against its declared `effects`/`ensures`. It is the
+  executable spec of the assembly.
 - `--emit-c`: keep `const` for frozen/read-only pointees, and add temporaries to fix
   evaluation order where operands have side effects.
 - Report pin conflicts at joins instead of silently keeping the narrower pin.
@@ -307,7 +332,7 @@ and null dereference.
 folders or symlinks placed in `~/.vscode/extensions/` by hand. Install by packaging a `.vsix` with
 `npx @vscode/vsce@2.32.0 package` under Node 22 (vsce 3.x breaks on the installed Node versions) and running `code --install-extension`; `editors/vscode/README.md` has
 the exact commands. When you add syntax to the parser, update
-`syntaxes/micromer.tmLanguage.json` too.
+`syntaxes/micromer.tmLanguage.json` too (it now also knows `for <env>`, `asm`, and strings).
 
 ## Conventions
 

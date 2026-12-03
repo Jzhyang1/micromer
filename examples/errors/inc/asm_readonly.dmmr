@@ -1,0 +1,3 @@
+uint64_t f() effects ()
+for aarch64 { uint64_t r = 0; asm ("mov %0, #1" : "=r"(r)); return r; }
+for sim { return 1; }

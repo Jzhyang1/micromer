@@ -1,0 +1,3 @@
+// expect: 'f' uses 'asm', so it must declare what it does with 'effects (...)'
+#include "inc/asm_no_effects.dmmr"
+usize_t main() { f(); return 0; }

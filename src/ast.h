@@ -311,7 +311,7 @@ struct Expr {
 
 // ---------- Statements ----------
 
-enum class SK { Block, Decl, Expr, If, While, Return };
+enum class SK { Block, Decl, Expr, If, While, Return, Env, Asm };
 
 struct Stmt;
 using StmtP = std::shared_ptr<Stmt>;
@@ -325,6 +325,27 @@ struct Init {
     std::string path;  // C-style designator, e.g. "[1].x"
 };
 
+// One operand of an `asm` statement: a GCC constraint string and a value (an lvalue for outputs).
+struct AsmOperand {
+    std::string constraint;
+    ExprP e;
+};
+
+// The environments a function can be specialized for (`for <env> { ... }`). `sim` is the
+// interpreter (and C built with -DMMR_SIM); the rest are architectures, as a C preprocessor
+// condition. `else` is the fallback for everything else.
+inline const std::vector<std::pair<std::string, std::string>>& architectures() {
+    static const std::vector<std::pair<std::string, std::string>> a = {
+        {"aarch64", "defined(__aarch64__)"},
+        {"arm", "defined(__arm__)"},
+        {"x86_64", "defined(__x86_64__)"},
+        {"x86", "defined(__i386__)"},
+        {"riscv64", "defined(__riscv) && __riscv_xlen == 64"},
+        {"riscv32", "defined(__riscv) && __riscv_xlen == 32"},
+    };
+    return a;
+}
+
 struct Stmt {
     SK kind;
     ExprP e;                 // Decl: initializer, Expr/If/While/Return: the expression
@@ -333,7 +354,11 @@ struct Stmt {
     uint64_t addr = 0;       // Decl: frame offset, or absolute address if global
     bool global = false;
     std::string name;        // Decl: variable name
-    std::vector<StmtP> body; // Block
+    std::vector<StmtP> body; // Block; Env: one block per specialization
+    std::vector<std::string> envs; // Env: each body's environment (`sim`, an architecture, or `else`, last)
+    std::vector<std::string> text; // Asm: the template, as adjacent string literals
+    std::vector<AsmOperand> outs, ins; // Asm
+    std::vector<std::string> clobbers; // Asm
     StmtP then, els;         // If (then/else), While (then = body)
     int line = 0, endLine = 0;
 };

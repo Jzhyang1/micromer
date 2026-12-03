@@ -1,0 +1,5 @@
+// expect: inline 'asm' is only allowed in a .dmmr file
+void f() effects (unknown written)
+for aarch64 { asm ("nop"); }
+else { }
+usize_t main() { f(); return 0; }

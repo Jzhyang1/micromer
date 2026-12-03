@@ -58,6 +58,8 @@ private:
     int curFn = -1;
     uint64_t frameTop = 0;  // next free local slot in the current function
     uint64_t globalTop = 8; // address 0 stays reserved for null
+    std::string curEnv;     // the specialization being parsed (`sim`, an architecture, `else`), or empty
+    bool hasAsm = false;    // the current function uses `asm`
     std::map<std::string, std::shared_ptr<StructDef>> structDefs;
 
     // ----- token helpers -----
@@ -75,7 +77,8 @@ private:
 
     static bool isBuiltinWord(const Token& t) {
         static const std::set<std::string> kws = {"void", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "usize_t", "struct",
-                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures", "effects"};
+                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures", "effects",
+                                                  "for", "asm"};
         return t.kind == Token::Ident && kws.count(t.text);
     }
     // `struct Foo` is also available as plain `Foo` once Foo has been mentioned.
@@ -455,6 +458,7 @@ private:
         if (accept(";")) return; // prototype only
 
         Function& f = prog.funcs[idx];
+        int line = prevLine();
         f.type = t;
         f.line = prevLine();
         f.paramNames = paramNames;
@@ -467,12 +471,94 @@ private:
             scopes.back()[paramNames[i]] = {Sym::Local, t->params[i], frameTop};
             frameTop += storageOf(t->params[i]); // a struct is copied in whole
         }
-        expect("{");
-        StmtP body = block();
+        hasAsm = false;
+        StmtP body;
+        if (is("for")) body = specializations(name);
+        else expect("{"), body = block();
         scopes.pop_back();
+        if (hasAsm && !t->effects)
+            throw std::runtime_error(lineStr(line) + ": '" + name + "' uses 'asm', so it must declare what it does with 'effects (...)'");
         prog.funcs[idx].body = body;
         prog.funcs[idx].frameSize = frameTop;
         curFn = -1;
+    }
+
+    // `for <env> { ... } ... else { ... }`: one body per environment, chosen like an
+    // #if/#elif/#else chain (the interpreter takes `sim`, or else `else`). The function's body
+    // is a block holding one Env statement; the analyzer checks every body.
+    StmtP specializations(const std::string& fname) {
+        auto outer = stmt(SK::Block), env = stmt(SK::Env);
+        auto arm = [&](const std::string& e) {
+            curEnv = e;
+            expect("{");
+            env->body.push_back(block());
+            env->envs.push_back(e);
+        };
+        while (accept("for")) {
+            std::string e = peek().text;
+            bool known = e == "sim";
+            for (auto& a : architectures()) known |= a.first == e;
+            if (!known) {
+                std::string list;
+                for (auto& a : architectures()) list += ", " + a.first;
+                error("unknown environment '" + e + "'; expected 'sim' (the interpreter)" + list);
+            }
+            if (std::find(env->envs.begin(), env->envs.end(), e) != env->envs.end())
+                error("'" + fname + "' already has a body for '" + e + "'");
+            pos++;
+            arm(e);
+        }
+        if (accept("else")) arm("else");
+        curEnv.clear();
+        outer->body.push_back(env);
+        outer->endLine = prevLine();
+        return outer;
+    }
+
+    // `asm("template" : "=r"(out), ... : "r"(in), ... : "clobber", ...);`, GCC's extended asm.
+    // Only in a .dmmr file, and only in an architecture's body, so the interpreter never meets
+    // one. It is always volatile: it is there for what it does, not for a value.
+    StmtP asmStatement() {
+        auto s = stmt(SK::Asm);
+        if (!dangerous(s->line)) error("inline 'asm' is only allowed in a .dmmr file");
+        if (curEnv.empty() || curEnv == "sim" || curEnv == "else")
+            error("'asm' only belongs in an architecture's body, such as 'for aarch64 { ... }'; the 'sim' and 'else' bodies must be plain micromer");
+        hasAsm = true;
+        accept("volatile");
+        expect("(");
+        if (peek().kind != Token::Str) error("expected the assembly template as a string");
+        while (peek().kind == Token::Str) s->text.push_back(next().text);
+        auto operands = [&](std::vector<AsmOperand>& out, bool output) {
+            if (peek().kind != Token::Str) return; // an empty list
+            do {
+                if (peek().kind != Token::Str) error("expected a constraint string such as \"r\"");
+                std::string c = next().text;
+                expect("(");
+                ExprP e = val(expr());
+                expect(")");
+                if (e->type->kind != Type::Int && e->type->kind != Type::Ptr) error("an 'asm' operand must be an integer or a pointer");
+                if (output) {
+                    if (c.empty() || (c[0] != '=' && c[0] != '+')) error("an output constraint starts with '=' or '+', such as \"=r\"");
+                    if (!isLvalue(e)) error("an 'asm' output must be something that can be assigned");
+                    if (!writable(e)) error("an 'asm' output must be writable ('mut', or a 'comut' pointee)");
+                }
+                out.push_back({c, e});
+            } while (accept(","));
+        };
+        if (accept(":")) {
+            operands(s->outs, true);
+            if (accept(":")) {
+                operands(s->ins, false);
+                if (accept(":") && peek().kind == Token::Str)
+                    do {
+                        if (peek().kind != Token::Str) error("expected a clobber string such as \"memory\"");
+                        s->clobbers.push_back(next().text);
+                    } while (accept(","));
+            }
+        }
+        expect(")");
+        expect(";");
+        return s;
     }
 
     // Variable declaration; type and name are already parsed.
@@ -554,6 +640,7 @@ private:
 
     StmtP statement() {
         if (accept("{")) return block();
+        if (accept("asm")) return asmStatement();
         if (accept("if")) {
             auto s = stmt(SK::If);
             expect("(");

@@ -1,0 +1,3 @@
+// expect: 'asm' only belongs in an architecture's body
+#include "inc/asm_sim.dmmr"
+usize_t main() { f(); return 0; }

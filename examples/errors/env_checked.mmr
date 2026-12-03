@@ -1,0 +1,4 @@
+// Every body is checked, not just the one the interpreter runs.
+// expect: may be 10:10:1
+uint32_t:0:9:1 f() for x86_64 { return 10; } else { return 1; }
+usize_t main() { return f(); }
