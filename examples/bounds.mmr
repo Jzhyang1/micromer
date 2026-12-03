@@ -4,18 +4,18 @@
 //   uint32_t                a plain bit set: wraps, never checked
 //
 // Arithmetic on two bounded values is checked statically (overflow, going below 0,
-// dividing by a range containing 0). `x in T` is a runtime test that also narrows x.
-// A pointer parameter may declare how it changes its pointee: `T:in-range->:out-range*`.
+// dividing by a range containing 0). `x in lo:hi` is a runtime test that also narrows x.
+// A function may promise where it leaves a pointee: `ensures *p in lo:hi` after its parameters.
 // Run with --effects to see each function's published summary.
 
 uint64_t mut slow_calls = 0;
 
 // Doubles *n: goes in as 1..16, comes out as an even number in 2..32.
-void twice(uint32_t:1:16:1->:2:32:2 comut* n) { *n = *n * 2; }
+void twice(uint32_t:1:16:1 comut* n) ensures *n in 2:32:2 { *n = *n * 2; }
 
 // Effectless when x is already small; otherwise it records into a global.
 uint32_t:0:100:1 clamp(uint32_t x) {
-    if (x in uint32_t:0:100:1) return x;
+    if (x in 0:100:1) return x;
     slow_calls = slow_calls + 1;
     return 100;
 }
@@ -26,7 +26,7 @@ usize_t:0:90:2 tens(usize_t:0:9:1 k) { return k * 10; }
 usize_t main() {
     // Narrowing with `in`, then a call whose effect on x is published.
     uint32_t:0:100:1 mut x = 7;
-    if (x in uint32_t:1:16:1) {
+    if (x in 1:16:1) {
         twice(&x);
         uint32_t:2:32:2 even = x;   // known: x is now even and in 2..32
         print(even);                // 14
@@ -42,7 +42,7 @@ usize_t main() {
     print(acc);                     // 450
 
     // Plain values must be checked before they can become bounded.
-    if (acc in usize_t:0:1000:1) {
+    if (acc in 0:1000:1) {
         usize_t:0:500:1 half = acc / 2;
         print(half);                // 225
     }

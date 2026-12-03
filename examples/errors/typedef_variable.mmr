@@ -1,6 +1,6 @@
-// expect: expected a name but found 'Point'
+// expect: 'Point' is a struct name, so it can't also name a variable or function
 struct Point { uint32_t x; };
 usize_t main() {
-    uint32_t Point = 1;      // Point is a type name
+    uint32_t Point = 1;      // Point is a type name everywhere in the file
     return 0;
 }

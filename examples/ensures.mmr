@@ -1,0 +1,23 @@
+// Exit ranges as contracts: `ensures` after the parameter list is part of the function's
+// type, so prototypes and function pointers carry it, and calls through them use it.
+void twice2(uint32_t:1:16 comut* x, uint32_t:1:16 comut* y) ensures (*x in 2:32:2 && *y in 2:32:2);
+
+usize_t main() {
+    uint32_t:0:100:1 mut a = 3;
+    uint32_t:0:100:1 mut b = 5;
+    twice2(&a, &b);
+    uint32_t:2:32:2 ea = a;     // exit ranges are strong updates
+    uint32_t:2:32:2 eb = b;
+    void (*f)(uint32_t:1:16 comut* x, uint32_t:1:16 comut* y) ensures (*x in 2:32:2 && *y in 2:32:2) = twice2;
+    uint32_t:0:100:1 mut c = 4;
+    uint32_t:0:100:1 mut d = 6;
+    f(&c, &d);                  // the contract comes with the pointer's type
+    uint32_t:2:32:2 ec = c;
+    print(ea + eb + ec + d);    // 6 + 10 + 8 + 12 = 36
+    return 0;
+}
+
+void twice2(uint32_t:1:16 comut* x, uint32_t:1:16 comut* y) ensures (*x in 2:32:2 && *y in 2:32:2) {
+    *x = *x * 2;
+    *y = *y * 2;
+}

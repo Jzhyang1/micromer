@@ -18,7 +18,7 @@ usize_t sum(uint32_t:0:9:1 a[4]) {
 
 // Writes its argument's elements: published as `writes a[]`.
 void bump(uint32_t:0:9:1 comut a[4], usize_t k) {
-    if (k in usize_t:0:3:1) {   // k is a plain value: check it before indexing
+    if (k in 0:3:1) {   // k is a plain value: check it before indexing
         if (a[k] < 9) a[k] = a[k] + 1;   // the test narrows a[k] while k and a stay unchanged
     }
 }

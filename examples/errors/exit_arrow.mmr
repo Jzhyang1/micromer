@@ -1,0 +1,3 @@
+// expect: exit ranges are written as 'ensures *p in lo:hi' after the parameter list
+void twice(uint32_t:1:16:1->:2:32:2 comut* n) { *n = *n * 2; }
+usize_t main() { return 0; }

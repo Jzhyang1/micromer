@@ -1,4 +1,4 @@
-// expect: 'Point' is already a variable or function; a struct can't share its name
+// expect: 'Point' is a struct name, so it can't also name a variable or function
 uint32_t Point;
 struct Point { uint32_t x; };
 usize_t main() { return 0; }

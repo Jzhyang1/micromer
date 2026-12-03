@@ -1,0 +1,9 @@
+// expect: (1:8:1 with the callee's exit range) could write values outside 'x''s range 0:5:1
+// twice may leave 8 in *n, which the stored pointer p doesn't allow.
+void twice(uint32_t:1:4:1 comut* n) ensures *n in 2:8:2 { *n = *n * 2; }
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    uint32_t:0:5:1 comut* p = &x;
+    twice(&x);
+    return *p;
+}

@@ -13,6 +13,18 @@
 struct Type;
 using TypeP = std::shared_ptr<Type>;
 
+// `x in lo:hi` on a parameter, or `*p in lo:hi` on a pointer parameter's pointee. Summaries
+// publish them (conditionally effectless), and function types promise them (`ensures`).
+struct Cond {
+    size_t param;
+    bool deref;
+    Bound range;
+    bool operator==(const Cond& o) const { return param == o.param && deref == o.deref && range == o.range; }
+};
+inline std::string condStr(const Cond& c, const std::string& param) {
+    return (c.deref ? "*" : "") + param + " in " + rangeStr(c.range);
+}
+
 // A struct's fields each take whole 8-byte slots (arrays inside are packed), so `size` is a
 // multiple of 8. A field's own `mut` says whether it can ever change; the struct's says
 // whether it can change through this variable or pointer (see fieldIn).
@@ -55,15 +67,14 @@ struct Type {
     uint64_t count = 0;        // Array: number of elements
     bool ref = false;          // Array: a parameter, held by reference (its slot stores the address)
     std::vector<TypeP> params; // Func: parameter types
+    // Func: what the function guarantees on return, ordered by parameter (`ensures *n in 2:32:2`).
+    // For now only `*p in lo:hi` for a `comut` pointer to an int: its pointee's exit range.
+    std::vector<Cond> ensures;
     std::shared_ptr<StructDef> def; // Struct
     // Int only. A bounded int (`uint32_t:lo:hi:stride`) is a number confined to `range`
     // and checked statically; a plain int is a raw bit set that wraps.
     bool bounded = false;
     Bound range;
-    // Pointee of a pointer parameter only (`uint32_t:1:16:1->:2:32:2 comut* n`): the
-    // range the pointee is guaranteed to be in when the function returns.
-    bool hasExit = false;
-    Bound exit;
 };
 
 inline TypeP makeType(Type::Kind k, int size = 0, TypeP base = nullptr) {
@@ -84,7 +95,6 @@ inline TypeP withMut(const TypeP& t, bool mut) {
 // its whole storage, so that indexing an array of structs steps over whole structs.
 inline int sizeOf(const TypeP& t) {
     if (t->kind == Type::Int) return t->size;
-    if (t->kind == Type::Void) return 1;
     if (t->kind == Type::Struct) return (int)t->def->size;
     return 8;
 }
@@ -132,14 +142,18 @@ inline bool hasStruct(const TypeP& t) {
 
 // Values an int of this type may hold.
 inline Bound rangeOf(const TypeP& t) { return t->bounded ? t->range : Bound::full(t->size); }
-// Values that may be written through a pointer to t (entry and exit range of a parameter).
-inline Bound viewOf(const TypeP& t) { return t->hasExit ? join(rangeOf(t), t->exit) : rangeOf(t); }
-// Range of a parameter's pointee on return.
-inline Bound exitOf(const TypeP& t) { return t->hasExit ? t->exit : rangeOf(t); }
+// Range of the int pointee of parameter i of function type ft on return.
+inline Bound exitOf(const TypeP& ft, size_t i) {
+    for (const Cond& c : ft->ensures)
+        if (c.deref && c.param == i) return c.range;
+    return rangeOf(ft->params[i]->base);
+}
+// Values that may be written through parameter i's int pointee during a call: its entry and
+// exit ranges.
+inline Bound viewOf(const TypeP& ft, size_t i) { return join(rangeOf(ft->params[i]->base), exitOf(ft, i)); }
 
 inline bool sameBounds(const TypeP& a, const TypeP& b) {
-    return a->bounded == b->bounded && (!a->bounded || a->range == b->range) && a->hasExit == b->hasExit &&
-           (!a->hasExit || a->exit == b->exit);
+    return a->bounded == b->bounded && (!a->bounded || a->range == b->range);
 }
 
 // Structural equality. Top-level mut is compared only when checkMut is set, top-level
@@ -154,7 +168,7 @@ inline bool sameType(const TypeP& a, const TypeP& b, bool checkMut = true, bool 
     if (a->kind == Type::Array) return a->count == b->count && sameType(a->base, b->base);
     if (a->kind == Type::Struct) return a->def == b->def;
     if (a->kind == Type::Func) {
-        if (a->params.size() != b->params.size() || !sameType(a->base, b->base, false)) return false;
+        if (a->params.size() != b->params.size() || a->ensures != b->ensures || !sameType(a->base, b->base, false)) return false;
         for (size_t i = 0; i < a->params.size(); i++)
             if (!sameType(a->params[i], b->params[i], false)) return false;
     }
@@ -173,14 +187,16 @@ inline std::string typeStr(const TypeP& t) {
     case Type::Int:
         s = intName(t->size);
         if (t->bounded) s += ":" + rangeStr(t->range);
-        if (t->hasExit) s += "->:" + rangeStr(t->exit);
         break;
     case Type::Ptr: return typeStr(t->base) + "*" + (t->comut ? " comut" : t->mut ? " mut" : "") + (t->vol ? " volatile" : "");
     case Type::Array: return typeStr(t->base) + "[" + std::to_string(t->count) + "]";
     case Type::Func:
         s = typeStr(t->base) + "(";
         for (size_t i = 0; i < t->params.size(); i++) s += (i ? ", " : "") + typeStr(t->params[i]);
-        return s + ")";
+        s += ")";
+        for (size_t i = 0; i < t->ensures.size(); i++)
+            s += (i ? " && " : " ensures ") + condStr(t->ensures[i], "#" + std::to_string(t->ensures[i].param + 1));
+        return s;
     }
     s += t->comut ? " comut" : t->mut ? " mut" : "";
     return t->vol ? s + " volatile" : s;
@@ -190,6 +206,7 @@ inline std::string typeStr(const TypeP& t) {
 // is passed by reference), or a pointer field of a struct passed by value. Summaries name
 // what it points to by its slot id.
 inline size_t slotId(size_t param, uint64_t off) { return param << 24 | off; }
+inline size_t slotParam(size_t slot) { return slot >> 24; }
 struct RefSlot {
     size_t id, param;
     uint64_t off;     // offset of the pointer field in a struct parameter (else 0)
@@ -263,14 +280,6 @@ struct Stmt {
 };
 
 // ---------- Program ----------
-
-// `x in T` on a parameter (or `*p in T` on a pointer parameter's pointee).
-struct Cond {
-    size_t param;
-    bool deref;
-    Bound range;
-    bool operator==(const Cond& o) const { return param == o.param && deref == o.deref && range == o.range; }
-};
 
 // Where a pointer parameter may end up after the call returns.
 struct Escape {

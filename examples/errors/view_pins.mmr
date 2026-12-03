@@ -1,0 +1,8 @@
+// expect: 'x' is pointed to with range 0:5:1; value may be 7:7:1
+// A stored read-only view narrows what x may hold from then on.
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    uint32_t:0:5:1 mut* r = &x;
+    x = 7;
+    return *r;
+}

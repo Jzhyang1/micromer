@@ -31,15 +31,13 @@
       ]
     },
     "types": {
-      "comment": "uint32_t, and bounded forms uint32_t:lo:hi[:stride] with an optional ->:lo:hi[:stride] exit range",
+      "comment": "uint32_t, and bounded forms uint32_t:lo:hi[:stride]",
       "patterns": [
         {
-          "match": "\\b(uint8_t|uint16_t|uint32_t|uint64_t|usize_t)((?::\\s*\\w+){2,3})(?:\\s*(->)((?::\\s*\\w+){2,3}))?",
+          "match": "\\b(uint8_t|uint16_t|uint32_t|uint64_t|usize_t)((?::\\s*\\w+){2,3})",
           "captures": {
             "1": { "name": "storage.type.micromer" },
-            "2": { "patterns": [{ "include": "#range" }] },
-            "3": { "name": "keyword.operator.arrow.micromer" },
-            "4": { "patterns": [{ "include": "#range" }] }
+            "2": { "patterns": [{ "include": "#range" }] }
           }
         },
         {
@@ -64,6 +62,15 @@
       "patterns": [
         { "name": "keyword.control.micromer", "match": "\\b(if|else|while|return)\\b" },
         { "name": "storage.modifier.extends.micromer", "match": "\\bextends\\b" },
+        { "name": "keyword.other.ensures.micromer", "match": "\\bensures\\b" },
+        {
+          "comment": "x in lo:hi[:stride]",
+          "match": "\\b(in)\\s+(\\w+(?::\\s*\\w+){1,2})",
+          "captures": {
+            "1": { "name": "keyword.operator.in.micromer" },
+            "2": { "patterns": [{ "include": "#range" }] }
+          }
+        },
         { "name": "keyword.operator.in.micromer", "match": "\\bin\\b" }
       ]
     },

@@ -1,0 +1,52 @@
+// Pointer combinations that must stay legal: borrows that freeze only for a call, read-only
+// views that alias, writable pointers that agree on a range, views and freezes together,
+// exit ranges within a pin, stored escapes, and struct field views.
+uint32_t:0:9:1 mut g = 3;
+uint32_t mut hits = 0;
+
+uint32_t:0:9:1 peek(uint32_t:0:9:1* p) { return *p; }
+uint32_t:0:18:1 sum(uint32_t:0:9:1 mut* a, uint32_t:0:9:1 mut* b) { return *a + *b; }
+void twice(uint32_t:1:4:1 comut* n) ensures *n in 2:8:2 { *n = *n * 2; }
+void keep(uint32_t:0:9:1* comut* slot, uint32_t:0:9:1* p) { *slot = p; }
+void bump() { hits = hits + 1; }
+
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    uint32_t:0:9:1 a = peek(&x);       // frozen for the call only
+    x = 2;
+    uint32_t:0:9:1 b = peek(&g);       // a mutable global, frozen for a callee that writes no globals
+    uint32_t:0:18:1 c = sum(&x, &x);   // read-only views may alias
+
+    uint32_t:0:9:1 mut y = 1;
+    uint32_t:0:5:1 comut* p = &y;      // writable pointers with one range: y is pinned to 0:5
+    uint32_t:0:5:1 comut* q = &y;
+    *p = 4;
+    y = 5;
+    uint32_t:0:5:1 d = *q;
+
+    uint32_t:0:9:1 mut z = 2;
+    uint32_t:0:5:1 mut* r = &z;        // a read-only view narrows z to 0:5
+    z = 3;
+    uint32_t:0:9:1* f1 = &z;           // views don't block a freeze
+    uint32_t:0:9:1* f2 = &z;
+    uint32_t:0:5:1 mut* r2 = &z;       // nor a freeze a view
+
+    uint32_t:0:9:1 mut n = 3;
+    uint32_t:0:8:1 comut* pn = &n;     // pins n to 0:8, which contains twice's exit range
+    twice(&n);
+    uint32_t:2:8:2 e = n;              // exit ranges are strong updates
+
+    uint32_t:0:9:1 mut w = 7;
+    uint32_t:0:9:1* mut held = 0;
+    keep(&held, &w);                   // keep stores p: w stays frozen
+    uint32_t:0:9:1 h = *held;
+
+    struct Vec mut v = {1, 2};
+    uint32_t:0:9:1 mut* vy = &v.y;
+    struct Vec* pv = &v;
+    bump();                            // a global effect doesn't touch frozen or local data
+    print(a + b + c + d + *r + *f1 + *f2 + *r2 + e + *pn + h + pv->x + *vy); // 47
+    return 0;
+}

@@ -1,0 +1,3 @@
+// expect: 'ensures' can only describe '*p' where p is a 'comut' pointer to an integer
+void f(uint32_t mut* n) ensures *n in 0:5 { }
+usize_t main() { return 0; }

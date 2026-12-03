@@ -1,0 +1,8 @@
+// expect: 'x' may later hold values outside 0:5:1
+// The stored writable pointer may still write 6..9, so a narrower read view can't be kept.
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    uint32_t:0:9:1 comut* w = &x;
+    uint32_t:0:5:1 mut* r = &x;
+    return *r;
+}

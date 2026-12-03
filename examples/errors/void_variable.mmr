@@ -1,0 +1,2 @@
+// expect: 'void' can only be a function's return type
+usize_t main() { void x; return 0; }

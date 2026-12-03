@@ -1,4 +1,4 @@
-// expect: 'x' is frozen by a stored 'T*' pointer to it; it can't change any more
+// expect: 'x' is frozen by a stored 'T*' pointer; it can't be written any more
 // keep publishes "p escapes to *slot", so passing &x stores it: x stays frozen.
 void keep(uint32_t* comut* slot, uint32_t* p) { *slot = p; }
 usize_t main() {

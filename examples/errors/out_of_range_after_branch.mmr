@@ -1,7 +1,7 @@
 // expect: assignment to 'y': value may be 0:20:1
 uint32_t f(uint32_t:0:20:1 x) {
     uint32_t:0:10:1 mut y = 0;
-    if (x in uint32_t:0:10:1) y = x;   // fine: x is narrowed to 0..10 here
+    if (x in 0:10:1) y = x;   // fine: x is narrowed to 0..10 here
     y = x;                             // x may be 0..20 here
     return y;
 }

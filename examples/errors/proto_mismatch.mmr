@@ -1,0 +1,4 @@
+// expect: 'twice' doesn't match its earlier declaration
+void twice(uint32_t:1:16 comut* n) ensures *n in 2:32:2;
+void twice(uint32_t:1:16 comut* n) { *n = *n * 2; }
+usize_t main() { return 0; }

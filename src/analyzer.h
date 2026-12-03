@@ -2,26 +2,20 @@
 // Static checks over the typed AST, run after parsing and before anything executes.
 //
 // 1. Range analysis. Every int variable has an abstract value: a strided interval
-//    (see bounds.h). It is flow-sensitive: assignments, `x in T`, and comparisons
+//    (see bounds.h). It is flow-sensitive: assignments, `x in lo:hi`, and comparisons
 //    narrow it; branches join; loops iterate to a fixpoint (widening to the declared
 //    range). Arithmetic on two bounded values is checked: overflow, going below 0, or
 //    dividing by a range that contains 0 is an error. Plain ints are bit sets and wrap.
 //    A value stored into a bounded variable must provably lie in its range.
 //
-// 2. Pointers. A pointee is frozen (`T*`), a read-only view of changing data (`T mut*`),
-//    or a writable view (`T comut*`). A pointer's pointee range must be at least as
-//    restrictive as every variable it may point to, and the variable's current value must
-//    already be inside it. A stored writable pointer pins the variable: every later write
-//    must fit the pointer's range. A frozen pointer freezes the variable: it needs no
-//    stored writable pointers to it, and it can't be written again (for the rest of its
-//    life if the pointer is stored, or for the duration of a call it's borrowed by).
+// 2. Pointers: see tanalyzer.h, which owns locations, loans and conversions.
 //
 // 3. Summaries. A function is effectless, conditionally effectless (no effects when a
-//    conjunction of `param in T` / `*param in T` holds on entry), or effectful on globals
+//    conjunction of `param in lo:hi` / `*param in lo:hi` holds on entry), or effectful on globals
 //    and/or the pointees of its pointer/array parameters. It also publishes what changing
 //    data it reads (stateless = effectless and reads nothing that can change) and where
 //    each pointer parameter may escape to (global, another parameter's pointee, return).
-//    Callers use all of it: written pointees take the declared exit range, escaping
+//    Callers use all of it: written pointees take the `ensures` exit range, escaping
 //    arguments are treated as stored, borrowed ones only for the call.
 //
 // 4. Arrays. Every index must provably lie in 0:N-1. An array is one location whose value
@@ -29,17 +23,12 @@
 //    that, facts about `a[e]` for a stable index expression `e` (variables, constants,
 //    arithmetic, calls of stateless functions) are kept until something in `e` or `a`
 //    may change, so `if (a[k] < 9) a[k] = a[k] + 1;` checks.
-//
-// 5. Structs. Every scalar field is a location of its own, keyed by its variable's key plus
-//    the field's offset, so fields are narrowed and updated like variables. A pointer to a
-//    struct targets the struct's key; converting it checks (pins, freezes) every field.
-//    In an array of structs, each field is one location joined over all elements.
 #include <cmath>
 #include <functional>
 #include <map>
-#include "ast.h"
+#include "tanalyzer.h"
 
-class Analyzer {
+class Analyzer : TAnalyzer {
 public:
     explicit Analyzer(Program& p) : prog(p) {}
 
@@ -79,303 +68,11 @@ public:
         return diags;
     }
 
-    // Human-readable published summary of one function.
-    static std::string describe(const Program& prog, const Function& f) {
-        std::string out = f.name + "(";
-        for (size_t i = 0; i < f.type->params.size(); i++)
-            out += (i ? ", " : "") + typeStr(f.type->params[i]) + (f.paramNames[i].empty() ? "" : " " + f.paramNames[i]);
-        out += ") -> " + typeStr(f.type->base) + ": ";
-        const Summary& s = f.summary;
-        auto param = [&](size_t slot) { return slotLabel(f, slot); };
-        auto list = [](const std::vector<std::string>& xs) {
-            std::string r;
-            for (auto& x : xs) r += (r.empty() ? "" : ", ") + x;
-            return r;
-        };
-        std::vector<std::string> writes, reads, parts;
-        if (s.global) writes.push_back("global");
-        for (size_t p : s.params) writes.push_back(param(p));
-        for (uint64_t a : s.readGlobals)
-            for (auto& g : prog.globals) if (g->addr == a) reads.push_back(g->name);
-        for (size_t p : s.readParams) reads.push_back(param(p));
-        if (s.readUnknown) reads.push_back("unknown memory");
-
-        if (s.stateless()) parts.push_back("stateless");
-        else if (s.effectless()) parts.push_back("effectless");
-        else if (s.conds.empty()) parts.push_back("effectful, writes " + list(writes));
-        else {
-            std::string c = "effectless if ";
-            for (size_t i = 0; i < s.conds.size(); i++) {
-                const Cond& cd = s.conds[i];
-                TypeP pt = f.type->params[cd.param];
-                int size = cd.deref ? pt->base->size : pt->size;
-                c += (i ? " && " : "") + std::string(cd.deref ? "*" : "") + f.paramNames[cd.param] + " in " + intName(size) +
-                     ":" + rangeStr(cd.range);
-            }
-            parts.push_back(c + ", otherwise writes " + list(writes));
-        }
-        if (!reads.empty()) parts.push_back("reads " + list(reads));
-        for (auto& [p, e] : s.escapes) {
-            std::vector<std::string> to;
-            if (e.global) to.push_back("global");
-            for (size_t q : e.into) to.push_back(param(q));
-            if (e.ret) to.push_back("return");
-            parts.push_back(slotLabel(f, p, false) + " escapes to " + list(to));
-        }
-        std::string r;
-        for (auto& p : parts) r += (r.empty() ? "" : "; ") + p;
-        return out + r;
-    }
+    using TAnalyzer::describe;
 
 private:
-    // How a summary names RefSlot `slot`: what it points to (`*p`, `a[]`, `*s.next`), or the
-    // pointer itself (`p`, `s.next`).
-    static std::string slotLabel(const Function& f, size_t slot, bool pointee = true) {
-        for (const RefSlot& r : refSlots(f.type)) {
-            if (r.id != slot) continue;
-            std::string n = (f.paramNames[r.param].empty() ? "#" + std::to_string(r.param + 1) : f.paramNames[r.param]) + r.path;
-            if (r.ptr->kind == Type::Array) return pointee ? n + "[]" : n;
-            return pointee ? "*" + n : n;
-        }
-        return "?";
-    }
-
-    // Abstract memory locations: the current function's locals (by frame offset),
-    // globals (by address), and the pointee of each pointer/array parameter. A struct field
-    // is its variable's key plus the field's offset (so a struct shares its key with its
-    // first field; the pointer's type tells them apart).
-    using Key = int64_t;
-    static constexpr Key GLOBAL = Key(1) << 40, PARAM = Key(2) << 40;
-    static constexpr int PARAM_SHIFT = 24; // room for field offsets within a parameter's pointee
-    static Key localKey(uint64_t off) { return (Key)off; }
-    static Key globalKey(uint64_t addr) { return GLOBAL + (Key)addr; }
-    static Key paramKey(size_t slot) { return PARAM + ((Key)slot << PARAM_SHIFT); } // the pointee of RefSlot `slot`
-    static bool isGlobal(Key k) { return k >= GLOBAL && k < PARAM; }
-    static bool isParam(Key k) { return k >= PARAM; }
-    static bool isLocal(Key k) { return k < GLOBAL; }
-    static size_t slotOf(Key k) { return (size_t)((k - PARAM) >> PARAM_SHIFT); }
-
-    struct Var {
-        TypeP type;
-        std::string name;
-    };
-    struct PtrSet { // what a pointer may point to
-        std::set<Key> targets;
-        bool unknown = false; // possibly something not in targets
-        bool operator==(const PtrSet& o) const { return targets == o.targets && unknown == o.unknown; }
-    };
-    struct Val { // abstract value: `b` for ints, `p` for pointers
-        Bound b;
-        PtrSet p;
-        bool operator==(const Val& o) const { return b == o.b && p == o.p; }
-    };
-    struct Fact { // a[e] is in `b`, while nothing in `deps` (or a) changes
-        Bound b;
-        Bound index; // the values e may have
-        std::set<Key> deps;
-        bool operator==(const Fact& o) const { return b == o.b && index == o.index && deps == o.deps; }
-    };
-    using FactKey = std::pair<Key, std::string>; // array location, canonical index expression
-    struct State {
-        bool live = true;              // false: unreachable
-        std::map<Key, Val> vars;       // absent: anything its invariant allows
-        std::map<Key, Bound> pins;     // ranges narrowed by stored pointers
-        std::set<Key> mutPins;         // has a stored writable pointer: the pin can't change
-        std::set<Key> escaped;         // address stored somewhere
-        std::set<Key> frozen;          // a stored frozen pointer to it exists: never written again
-        std::map<FactKey, Fact> facts;
-        bool operator==(const State& o) const {
-            return live == o.live && vars == o.vars && pins == o.pins && mutPins == o.mutPins && escaped == o.escaped &&
-                   frozen == o.frozen && facts == o.facts;
-        }
-    };
-    // How a pointer is being converted: Borrow is for the duration of a call; Store keeps the
-    // pointer around.
-    enum class Mode { Store, Borrow };
-
     Program& prog;
-    std::map<Key, Var> globalVars, vars; // vars: the current function's locals and params
     std::vector<Summary> sums;
-    Summary eff;                         // summary of the function being analyzed
-    const Function* fn = nullptr;
-    int quiet = 0;
-    std::vector<std::string> diags;
-    std::set<std::string> seen;
-
-    // ----- helpers -----
-
-    void err(int line, const std::string& msg) {
-        if (quiet || dangerous(line)) return; // a .dmmr file is trusted
-        std::string m = lineStr(line) + ": " + msg;
-        if (seen.insert(m).second) diags.push_back(m);
-    }
-
-    const Var& var(Key k) const {
-        auto it = vars.find(k);
-        return it != vars.end() ? it->second : globalVars.at(k);
-    }
-    std::string nameOf(Key k) const { return "'" + var(k).name + "'"; }
-    // The variable a location belongs to: 's' for 's.pos.x'.
-    std::string ownerOf(Key k) const {
-        const std::string& n = var(k).name;
-        return "'" + n.substr(0, std::min(n.find('.'), n.find('['))) + "'";
-    }
-
-    // Registers the locations of a variable (or parameter pointee) of type t at key k: one,
-    // or one per scalar field if it holds structs.
-    static void declare(std::map<Key, Var>& m, Key k, const TypeP& t, const std::string& name) {
-        if (!hasStruct(t)) {
-            m[k] = {t, name};
-            return;
-        }
-        for (const Leaf& l : leaves(t)) {
-            TypeP lt = l.type;
-            if (l.inArray) lt = makeType(Type::Array, 0, l.type), lt->count = l.count; // joined over the elements
-            std::string n = name[0] == '*' && l.path[0] == '.' ? name.substr(1) + "->" + l.path.substr(1) : name + l.path;
-            m[k + (Key)l.off] = {lt, n};
-        }
-    }
-
-    // The locations a pointer to `pointee` covers when it targets t: t itself, or every field.
-    static std::vector<std::pair<Key, TypeP>> cover(Key t, const TypeP& pointee) {
-        if (pointee->kind != Type::Struct) return {{t, pointee}};
-        std::vector<std::pair<Key, TypeP>> r;
-        for (const Leaf& l : leaves(pointee)) r.push_back({t + (Key)l.off, l.type});
-        return r;
-    }
-    static std::set<Key> coverKeys(const PtrSet& p, const TypeP& pointee) {
-        std::set<Key> r;
-        for (Key t : p.targets)
-            for (auto& c : cover(t, pointee)) r.insert(c.first);
-        return r;
-    }
-    // The field at `off` of whatever p points to.
-    static PtrSet shift(PtrSet p, uint64_t off) {
-        std::set<Key> t;
-        for (Key k : p.targets) t.insert(k + (Key)off);
-        p.targets = t;
-        return p;
-    }
-    bool isArray(Key k) const { return var(k).type->kind == Type::Array; }
-    // The type of what is stored at k: for an array, its element (all elements share one value).
-    const TypeP& cell(Key k) const { return isArray(k) ? var(k).type->base : var(k).type; }
-
-    // Can't change behind our back: const, a frozen pointee, or frozen by a stored pointer.
-    bool stable(const State& s, Key k) const { return !cell(k)->mut || s.frozen.count(k); }
-    // May be changed by code we can't see (callees, other pointers).
-    bool exposed(const State& s, Key k) const {
-        return (isGlobal(k) || isParam(k) || s.escaped.count(k)) && !stable(s, k);
-    }
-
-    // The range a location can never leave.
-    Bound invariant(const State& s, Key k) const {
-        auto it = s.pins.find(k);
-        if (it != s.pins.end()) return it->second;
-        const TypeP& t = cell(k);
-        if (t->kind != Type::Int) return Bound{};
-        return isParam(k) ? viewOf(t) : rangeOf(t);
-    }
-
-    Val get(const State& s, Key k) const {
-        auto it = s.vars.find(k);
-        if (it != s.vars.end()) return it->second;
-        Val v;
-        if (cell(k)->kind == Type::Int) v.b = invariant(s, k);
-        else v.p.unknown = true;
-        return v;
-    }
-
-    static Key keyOf(const Expr* e) { return e->kind == EK::Local ? localKey(e->value) : globalKey(e->value); }
-
-    static bool sameShape(const TypeP& a, const TypeP& b) {
-        return (a->kind == Type::Int && b->kind == Type::Int && a->size == b->size) ||
-               (a->kind == Type::Ptr && b->kind == Type::Ptr);
-    }
-
-    static Bound wrap(const Bound& b, int size) { return b.hi <= maxOf(size) ? b : Bound::full(size); }
-    static uint64_t mask(uint64_t v, int size) { return v & maxOf(size); }
-    static Bound boolean() { return Bound::of(0, 1, 1); }
-
-    void effect(Key t) {
-        if (isGlobal(t)) eff.global = true;
-        else if (isParam(t)) eff.params.insert(slotOf(t));
-    }
-    // Reading t: published if t can change between calls.
-    void read(const State& s, Key t) {
-        if (stable(s, t)) return;
-        if (isGlobal(t)) eff.readGlobals.insert((uint64_t)(t - GLOBAL));
-        else if (isParam(t)) eff.readParams.insert(slotOf(t));
-    }
-
-    // Forget facts about array k or whose index uses k (k's value may have changed).
-    static void invalidate(State& s, Key k) {
-        for (auto it = s.facts.begin(); it != s.facts.end();)
-            if (it->first.first == k || it->second.deps.count(k)) it = s.facts.erase(it);
-            else ++it;
-    }
-    template <class Pred> static void forgetIf(State& s, Pred p) {
-        for (auto it = s.vars.begin(); it != s.vars.end();)
-            if (p(it->first)) it = s.vars.erase(it);
-            else ++it;
-        for (auto it = s.facts.begin(); it != s.facts.end();) {
-            bool gone = p(it->first.first);
-            for (Key d : it->second.deps) gone |= p(d);
-            if (gone) it = s.facts.erase(it);
-            else ++it;
-        }
-    }
-    // Memory reachable from outside this function may have changed: forget what we knew.
-    void clobber(State& s) const {
-        forgetIf(s, [&](Key k) { return exposed(s, k); });
-    }
-    // A write to global/param location t may also have hit any other global/param location.
-    void aliasClobber(State& s, Key t) const {
-        forgetIf(s, [&](Key k) { return k != t && (isGlobal(k) || isParam(k)) && !stable(s, k); });
-    }
-
-    static PtrSet unite(const PtrSet& a, const PtrSet& b) {
-        PtrSet r = a;
-        r.targets.insert(b.targets.begin(), b.targets.end());
-        r.unknown |= b.unknown;
-        return r;
-    }
-
-    static State dead() {
-        State d;
-        d.live = false;
-        return d;
-    }
-
-    State join(const State& a, const State& b) const {
-        if (!a.live) return b;
-        if (!b.live) return a;
-        State r;
-        std::set<Key> keys;
-        for (auto& kv : a.vars) keys.insert(kv.first);
-        for (auto& kv : b.vars) keys.insert(kv.first);
-        for (Key k : keys) {
-            Val x = get(a, k), y = get(b, k);
-            r.vars[k] = {::join(x.b, y.b), unite(x.p, y.p)};
-        }
-        r.pins = a.pins;
-        for (auto& kv : b.pins) {
-            auto it = r.pins.find(kv.first);
-            if (it == r.pins.end() || kv.second.subsetOf(it->second)) r.pins[kv.first] = kv.second;
-        }
-        auto both = [](std::set<Key> x, const std::set<Key>& y) {
-            x.insert(y.begin(), y.end());
-            return x;
-        };
-        r.mutPins = both(a.mutPins, b.mutPins);
-        r.escaped = both(a.escaped, b.escaped);
-        r.frozen = both(a.frozen, b.frozen);
-        for (auto& [k, f] : a.facts) { // only what holds on both paths
-            auto it = b.facts.find(k);
-            if (it != b.facts.end() && it->second.deps == f.deps)
-                r.facts[k] = {::join(f.b, it->second.b), ::join(f.index, it->second.index), f.deps};
-        }
-        return r;
-    }
 
     // Evaluate without reporting (used to look at sub-expressions while refining).
     Val pure(const Expr* e, const State& s) {
@@ -461,7 +158,7 @@ private:
         for (size_t i = 0; i < ft->params.size(); i++) {
             const TypeP& pt = ft->params[i];
             if (pt->kind != Type::Ptr || pt->base->kind != Type::Int || !pt->base->comut) continue;
-            Bound cur = get(s, paramKey(slotId(i, 0))).b, out = exitOf(pt->base);
+            Bound cur = get(s, paramKey(slotId(i, 0))).b, out = exitOf(ft, i);
             if (!cur.subsetOf(out))
                 err(line, "on return *" + fn->paramNames[i] + " may be " + rangeStr(cur) + ", outside its exit range " +
                               rangeStr(out));
@@ -538,37 +235,6 @@ private:
         quiet--;
         if (found) base.conds = best;
         return base;
-    }
-
-    // ----- escapes -----
-
-    // Pointer value v is stored somewhere that outlives this call (`Global`), into the
-    // pointee of parameter `into`, or returned. Pointers to our parameters' pointees are
-    // published; pointers to our own locals would dangle.
-    enum class Dest { Global, Into, Return }; // Into: the pointee of RefSlot `into`
-    void escape(const PtrSet& v, Dest d, size_t into, int line) {
-        for (Key k : v.targets) {
-            if (isParam(k)) {
-                Escape& e = eff.escapes[slotOf(k)];
-                if (d == Dest::Global) e.global = true;
-                else if (d == Dest::Into) e.into.insert(into);
-                else e.ret = true;
-            } else if (isLocal(k)) {
-                std::string where = d == Dest::Return ? " is returned"
-                                  : d == Dest::Global ? " escapes into a global"
-                                                      : " escapes into " + slotLabel(*fn, into);
-                err(line, "a pointer to local " + ownerOf(k) + where + "; it would outlive the variable");
-            }
-        }
-    }
-    // v is stored into each location of `dest`.
-    void escapeInto(const State& s, const PtrSet& v, const PtrSet& dest, int line) {
-        if (v.targets.empty()) return;
-        if (dest.unknown) escape(v, Dest::Global, 0, line);
-        for (Key t : dest.targets) {
-            if (isParam(t)) escape(v, Dest::Into, slotOf(t), line);
-            else if (isGlobal(t) || s.escaped.count(t)) escape(v, Dest::Global, 0, line);
-        }
     }
 
     // ----- statements -----
@@ -883,190 +549,7 @@ private:
         return std::make_pair(FactKey{*at.targets.begin(), key}, deps);
     }
 
-    // ----- pointer views -----
-
-    // Without knowing the target, a pointer conversion is only safe if the views agree.
-    void staticViewCheck(const TypeP& sp, const TypeP& dp, int line) {
-        std::string what = "cannot convert a " + typeStr(sp) + "* of unknown target into a " + typeStr(dp) + "*";
-        if (dp->kind == Type::Int) {
-            if (sp->kind == Type::Int && sp->size == dp->size) {
-                Bound vs = viewOf(sp);
-                if (!vs.subsetOf(rangeOf(dp)) || (dp->comut && !viewOf(dp).subsetOf(vs))) err(line, what);
-            } else if (dp->bounded) {
-                err(line, what);
-            }
-        } else if (dp->comut && sp->kind == Type::Int && sp->bounded) {
-            err(line, what);
-        }
-    }
-
-    // A frozen pointer to t: nothing may write t while it exists.
-    void freeze(Key t, Mode m, int line, State& s) {
-        std::string who = nameOf(t);
-        if (isParam(t)) err(line, "cannot freeze " + who + ": the caller may still change it");
-        else if (s.mutPins.count(t))
-            err(line, "cannot freeze " + who + ": a writable pointer to it was stored, and may still write it");
-        else if (m == Mode::Store) {
-            if (isGlobal(t)) err(line, "cannot keep a frozen pointer to mutable global " + who + "; any function may write it");
-            else s.frozen.insert(t);
-        }
-    }
-
-    // Converting a pointer to location t into a pointer to dp.
-    void targetCheck(Key t, const TypeP& dp, Mode m, int line, State& s) {
-        const TypeP& tt = cell(t);
-        std::string who = nameOf(t);
-        if (!dp->mut && !stable(s, t)) freeze(t, m, line, s);
-        if (dp->comut && s.frozen.count(t))
-            err(line, who + " is frozen by a stored 'T*' pointer; it can't be written any more");
-        bool boundedTarget = tt->kind == Type::Int && invariant(s, t) != Bound::full(tt->size);
-        if (dp->kind != Type::Int || tt->kind != Type::Int || tt->size != dp->size) {
-            if (dp->kind == Type::Int && dp->bounded)
-                err(line, "cannot view " + who + " (" + typeStr(tt) + ") through a " + typeStr(dp) + "*");
-            else if (dp->comut && boundedTarget)
-                err(line, who + " is bounded; it cannot be written through a " + typeStr(dp) + "*");
-            if (m == Mode::Store) s.escaped.insert(t);
-            return;
-        }
-        Bound inv = invariant(s, t), cur = get(s, t).b, entry = rangeOf(dp), view = viewOf(dp);
-        if (dp->comut && !view.subsetOf(inv))
-            err(line, "a " + typeStr(dp) + "* could write values outside " + who + "'s range " + rangeStr(inv) +
-                          "; a pointer's range must be within the range of everything it points to");
-        if (!cur.subsetOf(entry))
-            err(line, who + " may be " + rangeStr(cur) + ", outside the pointer's range " + rangeStr(entry) +
-                          "; check it with 'in' first");
-        if (m != Mode::Store) return;
-        s.escaped.insert(t);
-        if (dp->comut) { // every later write must fit what this pointer will read
-            auto pin = s.pins.find(t);
-            if (s.mutPins.count(t) && pin != s.pins.end() && pin->second != view)
-                err(line, who + " is already pointed to as " + rangeStr(pin->second) +
-                              "; all writable pointers to it must use the same range");
-            else if (isGlobal(t) && view != inv)
-                err(line, "a writable pointer to global " + who + " must use its declared range " + rangeStr(inv));
-            else s.pins[t] = view, s.mutPins.insert(t);
-        } else if (dp->mut && !inv.subsetOf(entry)) { // reads through this view assume `entry` from now on
-            if (s.mutPins.count(t) || isGlobal(t))
-                err(line, who + " may later hold values outside " + rangeStr(entry));
-            else s.pins[t] = *meet(inv, entry); // non-empty: it contains cur
-        }
-    }
-
-    // Every location a pointer to sp viewed as a pointer to dp covers, for each target.
-    void targetChecks(const PtrSet& p, const TypeP& sp, const TypeP& dp, Mode m, int line, State& s) {
-        for (Key t : p.targets) {
-            if (dp->kind == Type::Struct) // same struct: each field is viewed with dp's qualifiers
-                for (auto& [k, lt] : cover(t, dp)) targetCheck(k, lt, m, line, s);
-            else if (sp->kind == Type::Struct) // a void* to a struct
-                for (auto& c : cover(t, sp)) targetCheck(c.first, dp, m, line, s);
-            else targetCheck(t, dp, m, line, s);
-        }
-    }
-
-    void pointerConvert(const PtrSet& p, const TypeP& from, const TypeP& to, Mode m, int line, State& s) {
-        const TypeP &dp = to->base, &sp = from->base;
-        if (dp->kind == Type::Func || sp->kind == Type::Func) return; // signatures are matched exactly
-        if (p.unknown) staticViewCheck(sp, dp, line);
-        targetChecks(p, sp, dp, m, line, s);
-    }
-
-    // Can a pointer to sp keep its targets as a pointer to dp? (Everything else is .dmmr-only.)
-    static bool compatible(const TypeP& sp, const TypeP& dp) {
-        return dp->kind == Type::Void || sameType(sp, dp, false, false) ||
-               (sp->kind == Type::Struct && dp->kind == Type::Struct && sp->def->derivesFrom(dp->def.get()));
-    }
-
-    // A value of type `from` used where `to` is expected.
-    Val convert(Val v, const TypeP& from, const TypeP& to, Mode m, int line, State& s, const std::string& what) {
-        if (to->kind == Type::Int) {
-            Bound b = from->kind == Type::Int ? v.b : Bound::full(8);
-            Val r;
-            if (to->bounded) {
-                Bound view = viewOf(to);
-                if (!b.subsetOf(view)) {
-                    err(line, what + ": value may be " + rangeStr(b) + ", outside " + intName(to->size) + ":" +
-                                  rangeStr(view) + "; check it with 'in' first");
-                    b = view;
-                }
-                r.b = b;
-            } else {
-                r.b = wrap(b, to->size);
-            }
-            return r;
-        }
-        if (to->kind == Type::Ptr && (from->kind != Type::Ptr || !compatible(from->base, to->base))) {
-            // Only in a .dmmr file: an int or an unrelated pointer becomes a pointer we know
-            // nothing about (a literal 0 stays null).
-            if (from->kind == Type::Ptr || !v.b.isSingle() || v.b.lo != 0) v.p = PtrSet{{}, true};
-            return v;
-        }
-        if (to->kind == Type::Ptr && from->kind == Type::Ptr) pointerConvert(v.p, from, to, m, line, s);
-        if (to->kind == Type::Array) // an array argument: the parameter is a view of every element
-            targetChecks(v.p, from->base, to->base, m, line, s);
-        return v;
-    }
-
-    // ----- memory -----
-
-    Val load(const PtrSet& p, const TypeP& t, const State& s) {
-        Val r;
-        bool known = !p.unknown && !p.targets.empty();
-        if (p.unknown) eff.readUnknown = true;
-        for (Key k : p.targets) read(s, k);
-        if (t->kind == Type::Ptr) {
-            r.p.unknown = !known;
-            if (known)
-                for (Key k : p.targets) {
-                    if (sameShape(cell(k), t)) r.p = unite(r.p, get(s, k).p);
-                    else r.p.unknown = true;
-                }
-            return r;
-        }
-        if (t->kind != Type::Int) return r;
-        if (!known) {
-            r.b = viewOf(t);
-            return r;
-        }
-        bool first = true;
-        for (Key k : p.targets) {
-            Bound b = sameShape(cell(k), t) ? get(s, k).b : Bound::full(t->size);
-            r.b = first ? b : ::join(r.b, b);
-            first = false;
-        }
-        return r;
-    }
-
-    // *p = v
-    Val store(const PtrSet& p, const TypeP& pointee, Val v, const TypeP& from, State& s, int line,
-              const std::string& what = "store through pointer") {
-        v = convert(v, from, pointee, Mode::Store, line, s, what);
-        bool strong = p.targets.size() == 1 && !p.unknown && !isArray(*p.targets.begin());
-        if (pointee->kind == Type::Ptr) escapeInto(s, v.p, p, line);
-        for (Key t : p.targets) {
-            const TypeP& tt = cell(t);
-            if (s.frozen.count(t)) err(line, nameOf(t) + " is frozen by a stored 'T*' pointer; it can't be written any more");
-            invalidate(s, t);
-            if (!sameShape(tt, pointee)) {
-                s.vars.erase(t); // some of its bytes changed: back to its invariant
-            } else if (tt->kind == Type::Int) {
-                Bound inv = invariant(s, t);
-                if (!v.b.subsetOf(inv))
-                    err(line, "store may put " + rangeStr(v.b) + " into " + nameOf(t) + ", whose range is " + rangeStr(inv));
-                s.vars[t] = {strong ? v.b : ::join(get(s, t).b, v.b), {}};
-            } else {
-                s.vars[t] = {{}, strong ? v.p : unite(get(s, t).p, v.p)};
-            }
-            effect(t);
-            if (isGlobal(t) || isParam(t)) aliasClobber(s, t);
-        }
-        if (p.unknown) {
-            eff.global = true;
-            clobber(s);
-        }
-        return v;
-    }
-
-    // a[i] = v, where arr is what a refers to: a store, except that facts about elements
+    // a[i] = v, where arr is what a refers to: an assignment, except that facts about elements
     // that can't be a[i] survive, and a[i] itself is known to be v until something changes.
     Val storeElement(const Expr* l, const PtrSet& arr, Val v, const TypeP& from, State& s, int line) {
         Bound idx = indexRange(l, s);
@@ -1075,33 +558,10 @@ private:
         if (fk)
             for (auto& [k, f] : s.facts)
                 if (k.first == fk->first.first && !meet(f.index, idx) && !f.deps.count(k.first)) keep[k] = f;
-        v = store(arr, l->type, v, from, s, line,
-                  l->kind == EK::Index ? "assignment to an element of '" + l->a->name + "'" : "assignment to '" + l->name + "'");
+        v = assign(arr, l->type, v, from, s, line,
+                   l->kind == EK::Index ? "assignment to an element of '" + l->a->name + "'" : "assignment to '" + l->name + "'");
         for (auto& kv : keep) s.facts.insert(kv);
         if (fk && l->type->kind == Type::Int) s.facts[fk->first] = {v.b, idx, fk->second};
-        return v;
-    }
-
-    // x = v
-    Val writeVar(Key k, const Expr* lhs, Val v, const TypeP& from, State& s, int line) {
-        v = convert(v, from, lhs->type, Mode::Store, line, s, "assignment to '" + lhs->name + "'");
-        if (s.frozen.count(k))
-            err(line, "'" + lhs->name + "' is frozen by a stored 'T*' pointer to it; it can't change any more");
-        if (lhs->type->kind == Type::Int) {
-            auto pin = s.pins.find(k);
-            if (pin != s.pins.end() && !v.b.subsetOf(pin->second)) {
-                err(line, "'" + lhs->name + "' is pointed to with range " + rangeStr(pin->second) + "; value may be " +
-                              rangeStr(v.b));
-                v.b = pin->second;
-            }
-        }
-        if (lhs->type->kind == Type::Ptr && (isGlobal(k) || s.escaped.count(k))) escape(v.p, Dest::Global, 0, line);
-        if (isGlobal(k)) {
-            effect(k);
-            aliasClobber(s, k);
-        }
-        invalidate(s, k);
-        s.vars[k] = v;
         return v;
     }
 
@@ -1179,7 +639,7 @@ private:
                 PtrSet dst = addressOf(l, s), src = eval(e->b.get(), s).p;
                 for (const Leaf& f : leaves(l->type)) {
                     Val v = load(shift(src, f.off), f.type, s);
-                    store(shift(dst, f.off), f.type, v, f.type, s, e->line, "copy into '" + l->name + f.path + "'");
+                    assign(shift(dst, f.off), f.type, v, f.type, s, e->line, "copy into '" + l->name + f.path + "'");
                 }
                 r.p = dst;
                 return r;
@@ -1189,14 +649,10 @@ private:
                 Val v = eval(e->b.get(), s);
                 return storeElement(l, arr, v, e->b->type, s, e->line);
             }
-            if (l->kind == EK::Deref || l->kind == EK::Member) {
-                PtrSet p = addressOf(l, s);
-                Val v = eval(e->b.get(), s);
-                return store(p, l->type, v, e->b->type, s, e->line,
-                             l->kind == EK::Member ? "assignment to '" + l->name + "'" : "store through pointer");
-            }
+            PtrSet p = addressOf(l, s);
             Val v = eval(e->b.get(), s);
-            return writeVar(keyOf(l), l, v, e->b->type, s, e->line);
+            return assign(p, l->type, v, e->b->type, s, e->line,
+                          l->kind == EK::Deref ? "store through pointer" : "assignment to '" + l->name + "'");
         }
         case EK::Call: return call(e, s);
         }
@@ -1322,7 +778,9 @@ private:
             const TypeP& pt = ft->params[i];
             std::string what = "argument " + std::to_string(i + 1) + " of " + fname;
             if (pt->kind != Type::Struct) {
-                args[i] = convert(args[i], e->args[i]->type, pt, mode(slotId(i, 0)), e->line, s, what);
+                std::optional<Bound> view; // what the callee may write through it, by its contract
+                if (pt->kind == Type::Ptr && pt->base->kind == Type::Int) view = viewOf(ft, i);
+                args[i] = convert(args[i], e->args[i]->type, pt, mode(slotId(i, 0)), e->line, s, what, view ? &*view : nullptr);
                 continue;
             }
             for (const Leaf& l : leaves(pt)) { // a copy: each field is converted on its own
@@ -1345,28 +803,25 @@ private:
                            r.path.empty() ? "argument " + n : "field '" + r.path.substr(1) + "' of argument " + n};
         }
 
-        // A writable pointer argument must not alias another pointer argument.
-        for (auto i = slots.begin(); i != slots.end(); ++i)
-            for (auto j = std::next(i); j != slots.end(); ++j) {
-                const Arg &a = i->second, &b = j->second;
-                if (!a.r.pointee->comut && !b.r.pointee->comut) continue;
-                std::set<Key> kb = coverKeys(b.p, b.r.pointee);
-                bool plain = a.r.path.empty() && b.r.path.empty();
-                for (Key k : coverKeys(a.p, a.r.pointee))
-                    if (kb.count(k))
-                        err(e->line, (plain ? "arguments " + std::to_string(a.r.param + 1) + " and " + std::to_string(b.r.param + 1)
-                                            : a.label + " and " + b.label) +
-                                         " of " + fname + " may both point to " + nameOf(k) +
-                                         "; a writable pointer argument must not alias another argument");
-            }
-        // A mutable global frozen for the call must not be written by the callee itself.
-        if (sum.global)
-            for (auto& [id, a] : slots) {
-                if (a.r.pointee->mut) continue;
-                for (Key k : coverKeys(a.p, a.r.pointee))
-                    if (isGlobal(k) && !stable(s, k))
-                        err(e->line, a.label + " of " + fname + " freezes mutable global " + nameOf(k) + ", but " + fname +
-                                         " may write globals");
+        // Each argument borrows what it points to for the call. A writable borrow conflicts with
+        // any other borrow of the same location; a frozen borrow of a mutable global, with a
+        // callee that may write globals.
+        std::multimap<Key, const Arg*> borrows;
+        for (auto& [id, a] : slots)
+            for (Key k : coverKeys(a.p, a.r.pointee)) {
+                for (auto [it, end] = borrows.equal_range(k); it != end; ++it) {
+                    const Arg& b = *it->second;
+                    if (!a.r.pointee->comut && !b.r.pointee->comut) continue;
+                    bool plain = a.r.path.empty() && b.r.path.empty();
+                    err(e->line, (plain ? "arguments " + std::to_string(b.r.param + 1) + " and " + std::to_string(a.r.param + 1)
+                                        : b.label + " and " + a.label) +
+                                     " of " + fname + " may both point to " + nameOf(k) +
+                                     "; a writable pointer argument must not alias another argument");
+                }
+                if (sum.global && !a.r.pointee->mut && isGlobal(k) && !stable(s, k))
+                    err(e->line, a.label + " of " + fname + " freezes mutable global " + nameOf(k) + ", but " + fname +
+                                     " may write globals");
+                borrows.insert({k, &a});
             }
 
         // Reads are published whether or not the call has effects.
@@ -1402,15 +857,10 @@ private:
             for (Key target : p.targets)
                 for (auto& [t, lt] : cover(target, a.r.pointee)) {
                     if (!lt->comut) continue; // a field that isn't 'mut' can't have changed
-                    effect(t);
-                    invalidate(s, t);
-                    if (lt->kind == Type::Int && sameShape(cell(t), lt)) {
-                        Bound out = exitOf(lt); // what the callee guarantees on return
-                        s.vars[t] = {strong && !isArray(t) ? out : ::join(get(s, t).b, out), {}};
-                    } else {
-                        s.vars.erase(t); // state unknown: back to its declared (or pinned) range
-                    }
-                    if (isGlobal(t) || isParam(t)) aliasClobber(s, t);
+                    Val out; // what the callee guarantees on return
+                    if (lt->kind == Type::Int) out.b = a.r.path.empty() && a.r.pointee->kind == Type::Int ? exitOf(ft, a.r.param) : rangeOf(lt);
+                    else out.p.unknown = true;
+                    write(s, t, lt, out, strong && !isArray(t), e->line, true);
                 }
             if (p.unknown) {
                 eff.global = true;

@@ -1,0 +1,16 @@
+// A struct's name is a type name everywhere in the file, even before `struct Node` appears.
+usize_t length(Node* n);
+
+struct Node { uint32_t:0:9:1 v; Node* next; };
+
+usize_t main() {
+    Node c = {3, 0};
+    Node b = {2, &c};
+    print(length(&b));   // 2
+    return 0;
+}
+
+usize_t length(Node* n) {
+    if (n == 0) return 0;
+    return 1 + length(n->next);
+}

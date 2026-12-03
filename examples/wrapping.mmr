@@ -27,9 +27,9 @@ usize_t main() {
     p.a = p.a + 10;                   // 4
     print(p.a);
     print(p.f(p.b));
-    print(3 in uint32_t:1:9:2);
-    print(4 in uint32_t:1:9:2);
+    print(3 in 1:9:2);
+    print(4 in 1:9:2);
     uint32_t:0:10:1 mut k = 3;
-    if (k in uint32_t:0:5:1) print(k * k);
+    if (k in 0:5:1) print(k * k);
     return 0;
 }

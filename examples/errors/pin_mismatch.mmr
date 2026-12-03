@@ -1,0 +1,7 @@
+// expect: 'x' is already pointed to as 0:5:1; all writable pointers to it must use the same range
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    uint32_t:0:5:1 comut* a = &x;
+    uint32_t:0:3:1 comut* b = &x;
+    return *a + *b;
+}

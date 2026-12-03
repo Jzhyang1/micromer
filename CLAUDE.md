@@ -27,8 +27,9 @@ for it. Exit codes: 1 for parse, static-check, or runtime errors; otherwise `mai
 | `parser.h` | Parser **and** type checker (const/`mut` rules, pointer compatibility). Produces a typed, name-resolved `Program`. Throws `runtime_error("line N: ...")`. |
 | `ast.h` | `Type`, `Expr`, `Stmt`, `Function`, `Program`, plus `Cond`/`Summary` (published effects) and `typeStr`. |
 | `bounds.h` | Strided-interval domain `Bound {lo, hi, stride}` with `join`, `meet` (exact, via CRT), `clampLo/Hi`, `arith`. |
-| `analyzer.h` | Static checks (see below). Collects all diagnostics and fills in `Function::summary`. |
-| `interpreter.h` | Runs on a flat byte array. Bounds are purely static; the only runtime parts are `x in T` and a backstop array-index check. |
+| `tanalyzer.h` | Base class `TAnalyzer`: locations (`Key`), `State`, loans, conversions (`convert`/`targetCheck`), writes (`assign`/`write`), escapes, and `describe`. |
+| `analyzer.h` | `Analyzer : TAnalyzer`: control flow, expressions, calls, element facts and the summary fixpoint (see below). Collects all diagnostics and fills in `Function::summary`. |
+| `interpreter.h` | Runs on a flat byte array. Bounds are purely static; the only runtime parts are `x in lo:hi` and a backstop array-index check. |
 | `cgen.h` | C backend (`--emit-c`). Drops ranges and qualifiers and spells out the interpreter's integer semantics (see below). |
 
 Memory model: every variable gets whole 8-byte slots (one, except arrays and structs: `storageOf`). Struct fields
@@ -48,11 +49,19 @@ indices. Integer literals have type `uint64_t`.
   operands' static types are bounded; the parser sets `Type::bounded` on such expression types.
   Literals, comparisons, `!`, `&&`, `||` and `in` are bounded. Bitwise ops and unary `-`/`~`
   are plain.
-- **`x in T`:** a runtime range test (`EK::In`) that also narrows `x` in the true branch.
-  Comparisons narrow too.
-- **Exit ranges:** `uint32_t:1:16:1->:2:32:2 mut* n` is allowed only on the pointee of a
-  pointer *parameter*, and the pointee must be `mut`. The callee must leave `*n` inside the
-  exit range. Callers then assume `*n` is in that range after the call.
+- **`x in lo:hi`** (or `lo:hi:stride`): a runtime range test (`EK::In`) that also narrows `x` in
+  the true branch. The width is `x`'s; `Expr::test` is a bounded type built from it. Comparisons
+  narrow too.
+- **`ensures` (function contracts):** `void twice(uint32_t:1:16 comut* n) ensures *n in 2:32:2`,
+  or several joined by `&&`, optionally in parentheses. It is part of the function's type
+  (`Type::ensures`, a list of `Cond` sorted by parameter), so prototypes, definitions and
+  function pointer types must agree (`sameType`; a definition must match its prototype). For
+  now each item is `*p in lo:hi` for a `comut` pointer to an int: the pointee's *exit range*.
+  The callee must leave `*p` there (`checkExits`), and callers assume it after the call, also
+  through a function pointer. While the call runs, `*p` may hold the hull of its entry and exit
+  ranges (`viewOf(ft, i)`; `pointeeOf` finds such a location, and `assign`/`convert` take the
+  hull as `view`). Since `Cond` is also what summaries publish, the plan is to extend this list
+  to declared effects and escapes (see Future work).
 - **Qualifiers:** on a variable, `mut` means assignable. On a pointee, `T*` is *frozen* (nothing
   may change it while the pointer exists), `T mut*` is a read-only view of data that may change,
   and `T comut*` is a writable view (`Type::comut`, which implies `mut`). A frozen pointer can
@@ -64,7 +73,7 @@ indices. Integer literals have type `uint64_t`.
   `--emit-c`; the analyzer and interpreter ignore it. The type checker applies C's rule: a
   pointer may gain `volatile` on its pointee but not lose it (`.dmmr` files may, and the C
   output then casts). A `volatile` struct makes its fields volatile (`fieldIn`).
-- **No casts.** `(T)x` is a parse error. `void*` can still be converted to, but never back from.
+- **No casts, no `void*`.** `(T)x` is a parse error, and `void` is only a function return type (`validate`).
 - **Includes:** `#include "file"` is spliced in at the token level by `lexFile`, anywhere,
   relative to the including file. It is included once (by `realpath`), like `#pragma once`.
   Diagnostics in an included file read `line N of path`; the main file keeps `line N`.
@@ -100,8 +109,9 @@ indices. Integer literals have type `uint64_t`.
     `fieldIn` computes this. `writable` is `ownStorage(e) ? mut : comut`, and a field that isn't
     `mut` is stable everywhere, even behind a `comut` pointer. `comut` on a field is rejected.
     Whole-struct assignment needs every field to be writable.
-  - **Typedef:** once `struct Foo` is mentioned, `Foo` alone is a type name (`isTypeName`).
-    Variables and functions can't share a struct's name (`structNamed`, the missing-name check).
+  - **Typedef:** every `struct Foo` in the file makes `Foo` alone a type name everywhere in it,
+    even before that point (`parse` prescans the tokens; `isTypeName`). Variables and functions
+    can't share a struct's name (`needName`).
   - **`struct B extends A { ... }`:** B's `fields` start with a copy of A's, at the same offsets
     (`StructDef::base`, `inherited`), so initializers are brace-elided. A `B*` converts to a
     *frozen* `A*` only (`checkAssign`; decided with the user for now, and `B comut*` to `A mut*`
@@ -113,8 +123,8 @@ indices. Integer literals have type `uint64_t`.
   - Pointers to a struct that isn't defined yet are fine, but by-value use needs the
     definition, and every struct must eventually be defined.
 - **Summaries** (`Summary` in ast.h; `--effects` prints them via `Analyzer::describe`):
-  - effects: effectless, conditionally effectless (a conjunction of `param in T` /
-    `*param in T` that guarantees no effects), or effectful on `global` and/or `*param` /
+  - effects: effectless, conditionally effectless (a conjunction of `param in lo:hi` /
+    `*param in lo:hi` that guarantees no effects), or effectful on `global` and/or `*param` /
     `param[]` / `*param.field`;
   - reads of data that can change: mutable globals, changing pointees (not frozen ones), and
     unknown memory. *Stateless* means effectless and reading nothing that can change;
@@ -126,7 +136,7 @@ indices. Integer literals have type `uint64_t`.
     `slotId(i, fieldOffset)`. So `s.next` gets its own writes/reads/escape entry. An array of
     pointer fields is one slot, and its pointees are joined.
 
-## How analyzer.h works
+## How the analyzer works (tanalyzer.h, analyzer.h)
 
 - **Locations (`Key`):** the current function's locals (frame offset), globals (`GLOBAL + addr`),
   and each RefSlot's pointee (`paramKey(slot)` = `PARAM + (slot << 24)`; `slotOf` inverts it). `State.vars` maps a `Key` to `Val`, a
@@ -152,14 +162,26 @@ indices. Integer literals have type `uint64_t`.
   range. It is dropped when a dep or the array is written (`invalidate`), on clobbers, at joins
   where it doesn't hold on both sides, and when widening. `storeElement` keeps facts whose
   index range can't overlap the written one, and records the written value.
-- **Stable vs exposed:** `stable(k)` is true for const data, frozen pointees, and anything in
-  `State::frozen`. `clobber`/`aliasClobber` never forget stable locations. This is why frozen
+- **Loans** (`State::loans`, after Rust's borrow checker but without lifetimes): each stored
+  pointer to a location records a `Loan` of kind `Freeze` (`T*`), `View` (`T mut*`) or `Write`
+  (`T comut*`), with the range it assumes if that narrows the location. A key that is present,
+  even with no loans, means the address is stored somewhere (`escaped`). `lent`, `writer` and
+  `pinned` query them; joins take the union. Borrows for a call aren't recorded.
+- **Stable vs exposed:** `stable(k)` is true for const data, frozen pointees, and anything with a
+  `Freeze` loan. `clobber`/`aliasClobber` never forget stable locations. A write to a parameter
+  pointee forgets globals but not other parameter pointees, because every call rejects a
+  writable argument that aliases another one; a write to a global forgets both. This is why frozen
   pointers are precise across calls.
-- **Invariant:** a location's declared range, narrowed by any *pin*. For a parameter pointee it's
-  the hull of its entry and exit ranges.
+- **Invariant:** a location's declared range, met with the range of every loan (its *pins*). For a parameter pointee it's
+  the hull of its entry and its `ensures` exit range.
 - **Control flow:** `if` evaluates the condition, then runs `refine(state, cond, true/false)` on
   each branch, then joins them. `while` iterates quietly to a fixpoint (widening to the
   invariant after 3 rounds), then does one reporting pass.
+- **Writes:** every change to a location goes through `write` (loan checks, strong or weak
+  update, effects, alias clobbering). `assign` converts a value and writes every target of an
+  lvalue; plain, `*p`, field and element assignments, and struct copies all use it. A callee's
+  exit range is written with `checked`, because it was checked against the location when the
+  argument was converted.
 - **Errors:** errors are suppressed while `quiet > 0`; the summary rounds, loop iterations and
   `pure()` all use this. Only the final pass in `run()` reports.
 - **Pointer conversion modes** (`targetCheck`):
@@ -168,16 +190,18 @@ indices. Integer literals have type `uint64_t`.
   - `Mode::Store` (declarations and assignments of pointers): also **pins** the target. Every
     later write to it must fit the pointer's range, and all mutable pointers to one variable must
     use the same range. Mutable pointers to globals must use the global's exact declared range.
-  - **Freezing** (`freeze`): converting to a frozen pointee requires no stored writable pointer
-    to the target (`mutPins`), and is impossible for a changing parameter pointee. In Store mode
-    the target joins `State::frozen` for the rest of its life; any write, or any new `comut`
+  - **Freezing** (`freeze`): converting to a frozen pointee requires no `Write` loan on the
+    target, and is impossible for a changing parameter pointee. In Store mode the target gets a
+    `Freeze` loan for the rest of its life; any write, or any new `comut`
     pointer, is then an error. In Borrow mode the freeze lasts only for the call. A mutable
     global may be frozen only for a call to a callee that doesn't write globals.
 - **Pointer view rule:** writes through a pointer must stay within the target's invariant, and
   the user-facing subset check is `pointer range ⊆ variable range`. This deliberately reverses
   the divisibility direction written in the original task text (see below).
 - **Calls:** arguments are converted in Borrow mode, or in Store mode if the callee publishes
-  that the parameter escapes. Writable pointer arguments must not alias. The callee's escapes
+  that the parameter escapes. Each argument borrows what it points to for the call (`borrows` in `call`): a writable borrow
+  conflicts with any other borrow of the same location, and a frozen borrow of a mutable global
+  with a callee that writes globals. The callee's escapes
   are replayed on the arguments (`escape`/`escapeInto`), and its published reads are added to
   the caller's. The site summary is the callee's summary, or nothing if its conditions are met by the
   arguments; calls through a function pointer get `topSummary`. A written pointee becomes the exit
@@ -226,8 +250,9 @@ and null dereference.
   - Storing a local's address anywhere marks it `escaped`, and storing a pointer to a local
     into an escaped location is then treated as storing it into a global. That is a false
     positive for `lp` in `L l = {&lp, &x}; link(l);` where `link` writes `x` into `*l.slot`.
-  - If two branches pin the same variable to different ranges, the join silently keeps the
-    narrower one.
+  - If two branches pin the same variable to different ranges, the join keeps both loans, so
+    later writes must fit their meet (if that is empty, the later loan is ignored). Neither case
+    is reported.
   - Condition search only considers `in` tests that appear syntactically on parameters.
   - Array elements are joined into one value. Element facts narrow `a[e]` only for stable `e`.
   - Writes through pointers of unknown target are assumed not to hit frozen data.
@@ -245,12 +270,14 @@ and null dereference.
 - Conditional escapes and reads, using the same `in`-condition search as effects.
 - Per-global write/read sets instead of a single `global` flag. A mutable global could then be
   frozen for a call that writes only *other* globals, and summaries would be more precise.
-- Escape and effect annotations on function pointer types, so functions with escaping
-  parameters can be called through pointers.
+- Extend `ensures` into a declared effect list on function types (decided with the user):
+  `p escapes globally`, `no global escape`, writes and reads, and contracts on fields (`p->x`)
+  and struct-parameter pointer fields. Functions with escaping parameters could then be called
+  through pointers, and `.dmmr` (unsafe) functions could declare their own effects instead of
+  being trusted blindly. Disjunctions are not planned yet.
 - Track exact global targets of returned pointers, instead of just setting `retOther`.
 - Element facts over pointer derefs of frozen data, and per-element tracking for constant
   indexes.
-- Decide whether `void*` is still useful now that casts are gone; maybe remove it.
 - Returning structs by value (pointer fields would need per-field `retOther`/`ret` escapes).
 - Upcasts other than to a frozen base pointer (e.g. `B comut*` to `A mut*`).
 - `--emit-c`: keep `const` for frozen/read-only pointees, and add temporaries to fix
@@ -271,5 +298,5 @@ the exact commands. When you add syntax to the parser, update
   *why*, not what.
 - Diagnostics are `"line N: ..."`. When a fix is possible, say how (e.g. "check it with 'in'
   first").
-- In `analyzer.h`, call `::join(Bound, Bound)` explicitly, because the member
+- In `tanalyzer.h` and `analyzer.h`, call `::join(Bound, Bound)` explicitly, because the member
   `join(State, State)` hides it.

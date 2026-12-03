@@ -1,0 +1,9 @@
+// expect: 'x' is pointed to with range 0:5:1; value may be 7:7:1
+// Pins taken on either branch outlive it; the narrower one wins.
+void f(uint32_t:0:1:1 c) {
+    uint32_t:0:9:1 mut x = 1;
+    if (c == 1) { uint32_t:0:5:1 comut* a = &x; *a = 2; }
+    else { uint32_t:0:8:1 comut* b = &x; *b = 3; }
+    x = 7;
+}
+usize_t main() { f(0); return 0; }

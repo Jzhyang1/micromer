@@ -1,6 +1,7 @@
 #pragma once
 // Parser + type checker. Produces a fully typed, name-resolved Program.
 // All const/mut/comut rules are enforced here, before anything runs.
+#include <algorithm>
 #include <map>
 #include <set>
 #include "ast.h"
@@ -11,6 +12,14 @@ public:
     explicit Parser(std::vector<Token> tokens) : toks(std::move(tokens)) {}
 
     Program parse() {
+        // Every `struct S` in the file makes S a type name everywhere in it, as if typedef'd.
+        for (size_t i = 0; i + 1 < toks.size(); i++)
+            if (toks[i].text == "struct" && toks[i + 1].kind == Token::Ident && !isBuiltinWord(toks[i + 1]) &&
+                !structDefs.count(toks[i + 1].text)) {
+                auto d = structDefs[toks[i + 1].text] = std::make_shared<StructDef>();
+                d->name = toks[i + 1].text;
+                d->line = toks[i + 1].line;
+            }
         scopes.emplace_back(); // global scope
         // builtin: void print(uint64_t)
         auto printType = makeType(Type::Func, 0, makeType(Type::Void));
@@ -24,7 +33,7 @@ public:
             }
             std::string name;
             TypeP t = validate(declarator(baseType(), &name));
-            if (name.empty()) error("expected a name but found '" + peek().text + "'");
+            needName(name);
             if (t->kind == Type::Func) function(name, t);
             else prog.globals.push_back(declaration(t, name));
         }
@@ -66,7 +75,7 @@ private:
 
     static bool isBuiltinWord(const Token& t) {
         static const std::set<std::string> kws = {"void", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "usize_t", "struct",
-                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends"};
+                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures"};
         return t.kind == Token::Ident && kws.count(t.text);
     }
     // `struct Foo` is also available as plain `Foo` once Foo has been mentioned.
@@ -104,9 +113,8 @@ private:
         return Bound::of(lo, hi, stride);
     }
 
-    // `uint32_t`, `uint32_t mut`, `uint32_t:0:10:1 comut`, and (pointer parameters only)
-    // `uint32_t:1:16:1->:2:32:2 comut`.
-    TypeP baseType(bool allowExit = false) {
+    // `uint32_t`, `uint32_t mut`, `uint32_t:0:10:1 comut`.
+    TypeP baseType() {
         if (!isTypeName(peek())) error("expected a type but found '" + peek().text + "'");
         std::string n = next().text;
         if (n == "struct" || structDefs.count(n)) {
@@ -123,12 +131,7 @@ private:
         if (t->kind == Type::Int && accept(":")) {
             t->bounded = true;
             t->range = rangeSpec(t->size);
-            if (accept("->")) {
-                if (!allowExit) error("'->' ranges are only allowed on the pointee of a pointer parameter");
-                expect(":");
-                t->hasExit = true;
-                t->exit = rangeSpec(t->size);
-            }
+            if (is("->")) error("exit ranges are written as 'ensures *p in lo:hi' after the parameter list");
         }
         qualifiers(t);
         return t;
@@ -145,15 +148,14 @@ private:
         return next().text;
     }
 
-    std::shared_ptr<StructDef> structNamed(const std::string& name) {
-        auto& d = structDefs[name];
-        if (!d) {
-            if (scopes[0].count(name)) error("'" + name + "' is already a variable or function; a struct can't share its name");
-            d = std::make_shared<StructDef>();
-            d->name = name;
-            d->line = prevLine();
-        }
-        return d;
+    std::shared_ptr<StructDef> structNamed(const std::string& name) { return structDefs.at(name); } // see parse()
+
+    // The name a declarator found; a struct's name can't be reused.
+    void needName(const std::string& name) {
+        if (!name.empty()) return;
+        if (structDefs.count(peek().text))
+            error("'" + peek().text + "' is a struct name, so it can't also name a variable or function");
+        error("expected a name but found '" + peek().text + "'");
     }
 
     // `struct S { fields };` or `struct S extends B { fields };` at the top level. S starts
@@ -254,14 +256,7 @@ private:
         while (!accept(")")) {
             if (!fn->params.empty()) expect(",");
             std::string n;
-            TypeP base = baseType(true);
-            TypeP pt = declarator(base, &n);
-            if (base->hasExit) {
-                if (pt->kind != Type::Ptr || pt->base != base)
-                    error("'->' ranges are only allowed on the pointee of a pointer parameter");
-                if (!base->comut) error("a pointee with a '->' range must be 'comut'");
-            }
-            validate(pt);
+            TypeP pt = validate(declarator(baseType(), &n));
             if (pt->comut) error("'comut' only applies to what a pointer or array parameter refers to");
             if (pt->kind == Type::Array) { // passed by reference, like a pointer that keeps its size
                 pt = std::make_shared<Type>(*pt);
@@ -271,17 +266,40 @@ private:
             names.push_back(n);
         }
         lastParamNames = names;
+        if (accept("ensures")) ensures(fn, names);
         return fn;
+    }
+
+    // `ensures *p in lo:hi`, or several joined by `&&`, optionally in parentheses.
+    void ensures(const TypeP& fn, const std::vector<std::string>& names) {
+        bool paren = accept("(");
+        do {
+            expect("*");
+            std::string n = ident("a parameter name");
+            auto it = std::find(names.begin(), names.end(), n);
+            if (it == names.end()) error("'ensures' names '" + n + "', which is not a parameter");
+            size_t i = it - names.begin();
+            const TypeP& pt = fn->params[i];
+            if (pt->kind != Type::Ptr || pt->base->kind != Type::Int || !pt->base->comut)
+                error("'ensures' can only describe '*p' where p is a 'comut' pointer to an integer");
+            for (const Cond& c : fn->ensures)
+                if (c.param == i) error("'*" + n + "' appears twice in 'ensures'");
+            expect("in");
+            fn->ensures.push_back({i, true, rangeSpec(pt->base->size)});
+        } while (accept("&&"));
+        if (paren) expect(")");
+        std::sort(fn->ensures.begin(), fn->ensures.end(), [](const Cond& a, const Cond& b) { return a.param < b.param; });
     }
 
     // Arrays may only hold scalars, pointers and structs, and can't be pointed to or returned.
     // A struct used by value must be complete (a pointer to one doesn't need it yet).
     TypeP validate(const TypeP& t, bool byValue = true) {
+        if (t->kind == Type::Void) error("'void' can only be a function's return type");
         if (t->kind == Type::Struct && byValue && !t->def->complete)
             error("struct '" + t->def->name + "' is not defined yet; only a pointer to it can be used here");
         if (t->kind == Type::Array) {
             Type::Kind k = t->base->kind;
-            if (k == Type::Void || k == Type::Func || k == Type::Array) error("invalid array element type");
+            if (k == Type::Func || k == Type::Array) error("invalid array element type");
         }
         if (t->kind == Type::Ptr && t->base->kind == Type::Array)
             error("pointers to whole arrays are not supported; point to an element with &a[i]");
@@ -334,7 +352,9 @@ private:
             if (!d->mut && b->mut && src->kind != EK::AddrOf)
                 error("a frozen 'T*' pointer can only be made from &x, which freezes x; this data may still change");
             // Ranges of the pointee are checked by the analyzer, which knows what it points to.
-            if (d->kind == Type::Void || b->kind == Type::Void || sameType(d, b, false, false)) return;
+            if (sameType(d, b, false, false)) return;
+            if (d->kind == Type::Func && b->kind == Type::Func && d->ensures != b->ensures)
+                error("the function's 'ensures' contract doesn't match the pointer type's; it is part of the function's type");
             if (d->kind == Type::Struct && b->kind == Type::Struct && b->def->derivesFrom(d->def.get())) {
                 if (d->mut) error("a pointer to struct " + b->def->name + " can only become a frozen 'struct " + d->def->name + "*'");
                 return; // the base's fields come first, at the same offsets
@@ -358,6 +378,7 @@ private:
     void function(const std::string& name, const TypeP& t) {
         std::vector<std::string> paramNames = lastParamNames;
         int idx = addFunction(name, t);
+        if (!sameType(prog.funcs[idx].type, t)) error("'" + name + "' doesn't match its earlier declaration");
         if (accept(";")) return; // prototype only
 
         Function& f = prog.funcs[idx];
@@ -387,7 +408,6 @@ private:
         s->type = t;
         s->name = name;
         s->line = prevLine();
-        if (t->hasExit) error("'->' ranges are only allowed on the pointee of a pointer parameter");
         if (t->comut || (t->kind == Type::Array && t->base->comut))
             error("'comut' only applies to what a pointer or array parameter refers to; use 'mut' for variables");
         if (accept("=")) {
@@ -491,7 +511,7 @@ private:
         if (isTypeName(peek())) {
             std::string name;
             TypeP t = validate(declarator(baseType(), &name));
-            if (name.empty()) error("expected a name but found '" + peek().text + "'");
+            needName(name);
             return declaration(t, name);
         }
         auto s = stmt(SK::Expr);
@@ -562,10 +582,11 @@ private:
             for (auto& o : levels[level]) if (is(o)) op = o;
             if (op.empty()) return lhs;
             pos++;
-            if (op == "in") { // range test: `x in uint32_t:0:10:1`
+            if (op == "in") { // range test: `x in 0:10` or `x in 0:10:2`, at x's width
                 if (lhs->type->kind != Type::Int) error("'in' needs an integer on its left");
-                TypeP t = baseType();
-                if (!t->bounded) error("'in' needs a bounded type such as uint32_t:0:10:1");
+                if (peek().kind != Token::Num)
+                    error("'in' takes a range such as 0:10 or 0:10:2; the width comes from the value tested");
+                TypeP t = boundedType(lhs->type->size, rangeSpec(lhs->type->size));
                 lhs = mk(EK::In, boolType(), lhs);
                 lhs->test = t;
                 continue;

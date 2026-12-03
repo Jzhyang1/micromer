@@ -1,4 +1,4 @@
-// expect: store may put 7:7:1 into 'v.x', whose range is 0:5:1
+// expect: 'v.x' is pointed to with range 0:5:1; value may be 7:7:1
 struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
 usize_t main() {
     struct Vec mut v = {1, 2};

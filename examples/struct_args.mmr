@@ -15,7 +15,7 @@ uint64_t* mut lastTag;
 // effectful, writes *j.out; reads *j.src; j.tag escapes to global
 void run(Job mut j) {
     j.r.lo = 0;                  // changes only the callee's copy
-    if (*j.src in uint32_t:0:8:1) *j.out = *j.src + 1;
+    if (*j.src in 0:8:1) *j.out = *j.src + 1;
     lastTag = j.tag;
 }
 

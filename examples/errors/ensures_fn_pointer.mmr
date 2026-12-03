@@ -1,0 +1,4 @@
+// expect: the function's 'ensures' contract doesn't match the pointer type's
+// The contract is part of the function's type, so a pointer type must carry it too.
+void twice(uint32_t:1:16 comut* n) ensures *n in 2:32:2 { *n = *n * 2; }
+usize_t main() { void (*f)(uint32_t:1:16 comut* n) = twice; return 0; }

@@ -1,8 +1,8 @@
 # micromer syntax highlighting for VS Code
 
 A TextMate grammar only; there is no code to compile. It highlights the keywords
-(`if else while return in mut`) and the int types, including bounded ranges (`uint32_t:0:10:1`)
-and exit ranges (`uint32_t:1:16:1->:2:32:2`). Function names, the `print` builtin, numbers,
+(`if else while return in ensures mut comut`) and the int types, including bounded ranges
+(`uint32_t:0:10:1`) and the ranges of `x in 0:10` and `ensures *n in 2:32:2`. Function names, the `print` builtin, numbers,
 operators and comments are highlighted too. It applies to `.mmr` files.
 
 ## Install

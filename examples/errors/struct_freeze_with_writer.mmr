@@ -1,0 +1,8 @@
+// expect: cannot freeze 'v.x': a writable pointer to it was stored, and may still write it
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec mut v = {1, 2};
+    uint32_t:0:9:1 comut* w = &v.x;
+    struct Vec* p = &v;
+    return p->y;
+}

@@ -177,7 +177,7 @@ private:
         if (to->kind == Type::Ptr && from->kind == Type::Int && !null) return "((" + decl(to, "") + ")(uintptr_t)" + r + ")";
         if (to->kind == Type::Int && from->kind == Type::Ptr) return "((" + scalar(to) + ")(uintptr_t)" + r + ")";
         bool dropsVolatile = to->kind == Type::Ptr && from->kind == Type::Ptr && from->base->vol && !to->base->vol;
-        if (to->kind == Type::Ptr && from->kind == Type::Ptr && (dropsVolatile || (to->base->kind != Type::Void && !sameType(from->base, to->base, false, false) &&
+        if (to->kind == Type::Ptr && from->kind == Type::Ptr && (dropsVolatile || (!sameType(from->base, to->base, false, false) &&
             !(from->base->kind == Type::Struct && to->base->kind == Type::Struct && from->base->def->derivesFrom(to->base->def.get())))))
             return "((" + decl(to, "") + ")" + r + ")";
         if (to->kind != Type::Ptr || from->kind != Type::Ptr || to->base->kind != Type::Struct ||
