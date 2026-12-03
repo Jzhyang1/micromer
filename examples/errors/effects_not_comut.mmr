@@ -1,0 +1,3 @@
+// expect: '*p' can't be written through: it isn't 'comut'
+void f(uint32_t mut* p) effects (*p written) { }
+usize_t main() { return 0; }

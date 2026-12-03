@@ -1,4 +1,4 @@
-// expect: 'keep' lets a pointer parameter escape, so it can't be used as a function pointer
+// expect: initializer of 'f': the function lets 'p' escape to a global, which a pointer type without 'effects' doesn't allow
 uint32_t* mut held = 0;
 void keep(uint32_t* p) { held = p; }
 usize_t main() { void (*f)(uint32_t*) = keep; return 0; }

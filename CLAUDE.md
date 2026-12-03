@@ -60,8 +60,25 @@ indices. Integer literals have type `uint64_t`.
   The callee must leave `*p` there (`checkExits`), and callers assume it after the call, also
   through a function pointer. While the call runs, `*p` may hold the hull of its entry and exit
   ranges (`viewOf(ft, i)`; `pointeeOf` finds such a location, and `assign`/`convert` take the
-  hull as `view`). Since `Cond` is also what summaries publish, the plan is to extend this list
-  to declared effects and escapes (see Future work).
+  hull as `view`).
+- **`effects (...)` (declared effects, decided with the user):** a second clause after the
+  parameter list, in either order with `ensures`, and part of the function type
+  (`Type::effects`, an optional `Summary`; prototypes and definitions must agree). It lists what
+  the function may do beyond reading its arguments and frozen data: `*p written`, `*p read`
+  (any RefSlot: `a[]`, `*s.next`), `g written`, `g read`, `p escapes`, `p escapes into *q`,
+  `p returned`, and `unknown written` / `unknown read` (memory of unknown reach, any global,
+  I/O; `unknown` is only a keyword there). `effects ()` means none of it; an omitted clause
+  means *not declared*. It is a separate keyword from `ensures` because `ensures` promises and
+  `effects` only permits.
+  - A definition in a normal file is checked: its computed summary must fit (`uncovered`, in
+    `run`). Callers still use the computed summary, which may be smaller.
+  - In a `.dmmr` file, or without a body, the list is trusted and used as the summary.
+  - A function pointer type with a list is called as if it were the callee's summary, so it may
+    have escaping parameters. Without a list, calls assume anything except escapes
+    (`topSummary`). Converting a function (`Val::fn`, its computed summary) or a function
+    pointer to such a type checks that its effects fit (`convert`). A list is not covariant in
+    the parser: `sameType` ignores it, and the analyzer does the subsumption.
+  - Func types keep their parameter names (`Type::names`) for these labels and messages.
 - **Qualifiers:** on a variable, `mut` means assignable. On a pointee, `T*` is *frozen* (nothing
   may change it while the pointer exists), `T mut*` is a read-only view of data that may change,
   and `T comut*` is a writable view (`Type::comut`, which implies `mut`). A frozen pointer can
@@ -124,8 +141,9 @@ indices. Integer literals have type `uint64_t`.
     definition, and every struct must eventually be defined.
 - **Summaries** (`Summary` in ast.h; `--effects` prints them via `Analyzer::describe`):
   - effects: effectless, conditionally effectless (a conjunction of `param in lo:hi` /
-    `*param in lo:hi` that guarantees no effects), or effectful on `global` and/or `*param` /
-    `param[]` / `*param.field`;
+    `*param in lo:hi` that guarantees no effects), or effectful on specific mutable globals
+    (`writeGlobals`, by the whole variable's address: `globalOwner`), memory of unknown reach
+    (`writeUnknown`), and/or `*param` / `param[]` / `*param.field`;
   - reads of data that can change: mutable globals, changing pointees (not frozen ones), and
     unknown memory. *Stateless* means effectless and reading nothing that can change;
   - escapes: for each pointer/array parameter, whether it may be stored in a global, stored
@@ -201,10 +219,10 @@ indices. Integer literals have type `uint64_t`.
 - **Calls:** arguments are converted in Borrow mode, or in Store mode if the callee publishes
   that the parameter escapes. Each argument borrows what it points to for the call (`borrows` in `call`): a writable borrow
   conflicts with any other borrow of the same location, and a frozen borrow of a mutable global
-  with a callee that writes globals. The callee's escapes
+  with a callee that may write *that* global. The callee's escapes
   are replayed on the arguments (`escape`/`escapeInto`), and its published reads are added to
   the caller's. The site summary is the callee's summary, or nothing if its conditions are met by the
-  arguments; calls through a function pointer get `topSummary`. A written pointee becomes the exit
+  arguments; calls through a function pointer get the pointer type's `effects`, or `topSummary`. A written pointee becomes the exit
   range (strong update), or is erased if its target is unknown. A global effect `clobber`s
   globals, parameter pointees and escaped locals.
 - **Summaries:** `run()` starts every function as effectless and re-summarizes until nothing
@@ -214,8 +232,8 @@ indices. Integer literals have type `uint64_t`.
 - **Escapes** (`escape`): storing a pointer into a global, through a non-local pointer, or
   returning it records an escape for any parameter pointee it points to. If it points to one of
   this function's *locals*, it's an error, because the pointer would dangle. A function with
-  escaping parameters can't be used as a function pointer, because function types don't carry
-  summaries. That is what lets calls through function pointers treat arguments as borrowed.
+  escaping parameters can only become a function pointer whose type declares those escapes, so
+  calls through any other function pointer may treat their arguments as borrowed.
 
 ## C backend (cgen.h)
 
@@ -268,13 +286,12 @@ and null dereference.
   the variable is dropped. Without this, one stored `comut` pointer prevents ever freezing a
   variable, and a frozen variable stays frozen until the end of its scope.
 - Conditional escapes and reads, using the same `in`-condition search as effects.
-- Per-global write/read sets instead of a single `global` flag. A mutable global could then be
-  frozen for a call that writes only *other* globals, and summaries would be more precise.
-- Extend `ensures` into a declared effect list on function types (decided with the user):
-  `p escapes globally`, `no global escape`, writes and reads, and contracts on fields (`p->x`)
-  and struct-parameter pointer fields. Functions with escaping parameters could then be called
-  through pointers, and `.dmmr` (unsafe) functions could declare their own effects instead of
-  being trusted blindly. Disjunctions are not planned yet.
+- Contracts on fields (`ensures p->x in ...`) and struct-parameter pointer fields. Disjunctions
+  in `ensures`/`effects` are not planned yet.
+- Use a function's declared `effects` at direct call sites instead of its computed summary, if
+  declared effects should be a stable API rather than just a bound.
+- A call that writes specific globals still `clobber`s every exposed location; it could forget
+  only those globals (and parameter pointees, which may alias them).
 - Track exact global targets of returned pointers, instead of just setting `retOther`.
 - Element facts over pointer derefs of frozen data, and per-element tracking for constant
   indexes.

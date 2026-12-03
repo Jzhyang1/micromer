@@ -29,19 +29,41 @@ public:
         out += ")";
         for (size_t i = 0; i < f.type->ensures.size(); i++)
             out += (i ? " && " : " ensures ") + condStr(f.type->ensures[i], f.paramNames[f.type->ensures[i].param]);
+        auto param = [&](size_t slot) { return slotLabel(f.type, slot); };
+        auto gname = [&](uint64_t a) {
+            for (auto& g : prog.globals) if (g->addr == a) return g->name;
+            return std::string("?");
+        };
+        if (const auto& d = f.type->effects) { // as written: `effects (...)`
+            std::vector<std::string> items;
+            for (size_t p : d->params) items.push_back(param(p) + " written");
+            for (uint64_t a : d->writeGlobals) items.push_back(gname(a) + " written");
+            if (d->writeUnknown) items.push_back("unknown written");
+            for (size_t p : d->readParams) items.push_back(param(p) + " read");
+            for (uint64_t a : d->readGlobals) items.push_back(gname(a) + " read");
+            if (d->readUnknown) items.push_back("unknown read");
+            for (auto& [p, e] : d->escapes) {
+                std::string n = slotLabel(f.type, p, false);
+                if (e.global) items.push_back(n + " escapes");
+                if (e.ret) items.push_back(n + " returned");
+                for (size_t q : e.into) items.push_back(n + " escapes into " + param(q));
+            }
+            out += " effects (";
+            for (size_t i = 0; i < items.size(); i++) out += (i ? ", " : "") + items[i];
+            out += ")";
+        }
         out += " -> " + typeStr(f.type->base) + ": ";
         const Summary& s = f.summary;
-        auto param = [&](size_t slot) { return slotLabel(f, slot); };
         auto list = [](const std::vector<std::string>& xs) {
             std::string r;
             for (auto& x : xs) r += (r.empty() ? "" : ", ") + x;
             return r;
         };
         std::vector<std::string> writes, reads, parts;
-        if (s.global) writes.push_back("global");
+        for (uint64_t a : s.writeGlobals) writes.push_back(gname(a));
+        if (s.writeUnknown) writes.push_back("unknown memory");
         for (size_t p : s.params) writes.push_back(param(p));
-        for (uint64_t a : s.readGlobals)
-            for (auto& g : prog.globals) if (g->addr == a) reads.push_back(g->name);
+        for (uint64_t a : s.readGlobals) reads.push_back(gname(a));
         for (size_t p : s.readParams) reads.push_back(param(p));
         if (s.readUnknown) reads.push_back("unknown memory");
 
@@ -62,7 +84,7 @@ public:
             if (e.global) to.push_back("global");
             for (size_t q : e.into) to.push_back(param(q));
             if (e.ret) to.push_back("return");
-            parts.push_back(slotLabel(f, p, false) + " escapes to " + list(to));
+            parts.push_back(slotLabel(f.type, p, false) + " escapes to " + list(to));
         }
         std::string r;
         for (auto& p : parts) r += (r.empty() ? "" : "; ") + p;
@@ -70,17 +92,20 @@ public:
     }
 
 protected:
-    // How a summary names RefSlot `slot`: what it points to (`*p`, `a[]`, `*s.next`), or the
-    // pointer itself (`p`, `s.next`).
-    static std::string slotLabel(const Function& f, size_t slot, bool pointee = true) {
-        for (const RefSlot& r : refSlots(f.type)) {
-            if (r.id != slot) continue;
-            std::string n = (f.paramNames[r.param].empty() ? "#" + std::to_string(r.param + 1) : f.paramNames[r.param]) + r.path;
-            if (r.ptr->kind == Type::Array) return pointee ? n + "[]" : n;
-            return pointee ? "*" + n : n;
+    // What we must assume about a callee we can't see. Functions with escaping parameters
+    // can't be used as function pointers, so a call through one only borrows its arguments.
+    static Summary topSummary(const TypeP& ft, bool escapes = false) {
+        Summary s;
+        s.writeUnknown = true;
+        s.readUnknown = true;
+        s.retOther = true;
+        for (const RefSlot& r : refSlots(ft)) {
+            if (r.pointee->comut) s.params.insert(r.id);
+            if (escapes) s.escapes[r.id].global = true;
         }
-        return "?";
+        return s;
     }
+
 
     // Abstract memory locations: the current function's locals (by frame offset),
     // globals (by address), and the pointee of each pointer/array parameter. A struct field
@@ -109,6 +134,7 @@ protected:
     struct Val { // abstract value: `b` for ints, `p` for pointers
         Bound b;
         PtrSet p;
+        int fn = -1; // a function named directly, until it is converted to a function pointer
         bool operator==(const Val& o) const { return b == o.b && p == o.p; }
     };
     struct Fact { // a[e] is in `b`, while nothing in `deps` (or a) changes
@@ -139,6 +165,8 @@ protected:
     enum class Mode { Store, Borrow };
 
     std::map<Key, Var> globalVars, vars; // vars: the current function's locals and params
+    std::vector<Summary> sums;           // of every function, by index
+    std::map<Key, Key> globalOwner;      // each location of a global: the global's own key
     Summary eff;                         // summary of the function being analyzed
     const Function* fn = nullptr;
     int quiet = 0;
@@ -283,14 +311,18 @@ protected:
     static uint64_t mask(uint64_t v, int size) { return v & maxOf(size); }
     static Bound boolean() { return Bound::of(0, 1, 1); }
 
+    // Summaries name a global by the address of the whole variable, not of the field written.
+    uint64_t globalAddr(Key t) const { return (uint64_t)(globalOwner.at(t) - GLOBAL); }
+    std::string globalName(uint64_t addr) const { return ownerOf(globalKey(addr)); }
+
     void effect(Key t) {
-        if (isGlobal(t)) eff.global = true;
+        if (isGlobal(t)) eff.writeGlobals.insert(globalAddr(t));
         else if (isParam(t)) eff.params.insert(slotOf(t));
     }
     // Reading t: published if t can change between calls.
     void read(const State& s, Key t) {
         if (stable(s, t)) return;
-        if (isGlobal(t)) eff.readGlobals.insert((uint64_t)(t - GLOBAL));
+        if (isGlobal(t)) eff.readGlobals.insert(globalAddr(t));
         else if (isParam(t)) eff.readParams.insert(slotOf(t));
     }
 
@@ -375,7 +407,7 @@ protected:
             } else if (isLocal(k)) {
                 std::string where = d == Dest::Return ? " is returned"
                                   : d == Dest::Global ? " escapes into a global"
-                                                      : " escapes into " + slotLabel(*fn, into);
+                                                      : " escapes into " + slotLabel(fn->type, into);
                 err(line, "a pointer to local " + ownerOf(k) + where + "; it would outlive the variable");
             }
         }
@@ -459,6 +491,36 @@ protected:
         targetChecks(p, dp, m, line, s, view);
     }
 
+    // What `sub` does that the declared effects `sup` of function type ft don't allow.
+    std::vector<std::string> uncovered(const Summary& sub, const Summary& sup, const TypeP& ft) const {
+        std::vector<std::string> r;
+        auto q = [](const std::string& s) { return "'" + s + "'"; };
+        if (!sup.writeUnknown) {
+            if (sub.writeUnknown) r.push_back("may write memory of unknown reach");
+            for (uint64_t a : sub.writeGlobals)
+                if (!sup.writeGlobals.count(a)) r.push_back("may write " + globalName(a));
+        }
+        for (size_t p : sub.params)
+            if (!sup.params.count(p)) r.push_back("may write " + q(slotLabel(ft, p)));
+        if (!sup.readUnknown) { // reading memory of unknown reach covers every read
+            if (sub.readUnknown) r.push_back("may read memory of unknown reach");
+            for (uint64_t a : sub.readGlobals)
+                if (!sup.readGlobals.count(a)) r.push_back("may read " + globalName(a));
+            for (size_t p : sub.readParams)
+                if (!sup.readParams.count(p)) r.push_back("may read " + q(slotLabel(ft, p)));
+        }
+        for (auto& [p, e] : sub.escapes) { // escaping to a global covers the other ways
+            auto it = sup.escapes.find(p);
+            Escape d = it == sup.escapes.end() ? Escape{} : it->second;
+            std::string n = q(slotLabel(ft, p, false));
+            if (e.global && !d.global) r.push_back("lets " + n + " escape to a global");
+            if (e.ret && !d.ret && !d.global) r.push_back("may return " + n);
+            for (size_t i : e.into)
+                if (!d.into.count(i) && !d.global) r.push_back("may store " + n + " into " + q(slotLabel(ft, i)));
+        }
+        return r;
+    }
+
     // Can a pointer to sp keep its targets as a pointer to dp? (Everything else is .dmmr-only.)
     static bool compatible(const TypeP& sp, const TypeP& dp) {
         return sameType(sp, dp, false, false) ||
@@ -486,6 +548,18 @@ protected:
                 r.b = wrap(b, to->size);
             }
             return r;
+        }
+        if (to->kind == Type::Ptr && to->base->kind == Type::Func && from->kind == Type::Ptr && from->base->kind == Type::Func) {
+            // A function pointer type's effects are what calls through it assume: the function
+            // must fit them. Without a list, they assume anything but escapes.
+            const TypeP &ft = to->base, &src = from->base;
+            Summary has = v.fn >= 0 ? sums[v.fn] : src->effects ? *src->effects : topSummary(src);
+            bool named = std::any_of(src->names.begin(), src->names.end(), [](auto& n) { return !n.empty(); });
+            for (const std::string& u : uncovered(has, ft->effects ? *ft->effects : topSummary(ft), named ? src : ft))
+                err(line, what + ": the function " + u + ", which " +
+                              (ft->effects ? "the pointer type's 'effects' don't allow" : "a pointer type without 'effects' doesn't allow"));
+            v.fn = -1;
+            return v;
         }
         if (to->kind == Type::Ptr && (from->kind != Type::Ptr || !compatible(from->base, to->base))) {
             // Only in a .dmmr file: an int or an unrelated pointer becomes a pointer we know
@@ -540,7 +614,7 @@ protected:
         bool strong = p.targets.size() == 1 && !p.unknown;
         for (Key t : p.targets) write(s, t, type, v, strong && !isArray(t), line);
         if (p.unknown) {
-            eff.global = true;
+            eff.writeUnknown = true;
             clobber(s);
         }
         return v;

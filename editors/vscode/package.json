@@ -2,7 +2,7 @@
   "name": "micromer-syntax",
   "displayName": "micromer",
   "description": "Syntax highlighting for micromer, a small C-like language with bounded uints",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "local",
   "engines": { "vscode": "^1.60.0" },
   "categories": ["Programming Languages"],

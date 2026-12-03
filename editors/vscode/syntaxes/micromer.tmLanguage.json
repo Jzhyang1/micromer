@@ -63,6 +63,8 @@
         { "name": "keyword.control.micromer", "match": "\\b(if|else|while|return)\\b" },
         { "name": "storage.modifier.extends.micromer", "match": "\\bextends\\b" },
         { "name": "keyword.other.ensures.micromer", "match": "\\bensures\\b" },
+        { "name": "keyword.other.effects.micromer", "match": "\\beffects\\b" },
+        { "name": "keyword.other.effect.micromer", "match": "\\b(written|read|escapes|returned|into|unknown)\\b(?=\\s*[,)]|\\s+\\*|\\s+into\\b)" },
         {
           "comment": "x in lo:hi[:stride]",
           "match": "\\b(in)\\s+(\\w+(?::\\s*\\w+){1,2})",

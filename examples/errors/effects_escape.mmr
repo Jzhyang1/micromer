@@ -1,0 +1,4 @@
+// expect: 'f' lets 'p' escape to a global, which its 'effects' don't allow
+uint32_t* mut kept = 0;
+void f(uint32_t* p) effects (kept written) { kept = p; }
+usize_t main() { return 0; }

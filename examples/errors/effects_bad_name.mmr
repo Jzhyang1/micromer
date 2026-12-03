@@ -1,0 +1,3 @@
+// expect: 'q' is not a parameter or a global
+void f() effects (q written) { }
+usize_t main() { return 0; }

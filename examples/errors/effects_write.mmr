@@ -1,0 +1,4 @@
+// expect: 'f' may write 'g', which its 'effects' don't allow
+uint32_t mut g = 0;
+void f() effects () { g = 1; }
+usize_t main() { f(); return 0; }

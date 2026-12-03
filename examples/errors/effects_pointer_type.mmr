@@ -1,0 +1,4 @@
+// expect: initializer of 't': the function may write 'hits', which the pointer type's 'effects' don't allow
+uint32_t mut hits = 0;
+void bump() { hits = hits + 1; }
+usize_t main() { void (*t)() effects () = bump; t(); return 0; }

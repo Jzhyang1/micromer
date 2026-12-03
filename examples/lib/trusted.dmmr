@@ -1,0 +1,4 @@
+// A .dmmr file is trusted: a declared 'effects' list is believed, not checked. quietTick also
+// reads ticks, but callers only see what it declares.
+uint32_t mut ticks = 0;
+void quietTick() effects (ticks written) { ticks = ticks + 1; }

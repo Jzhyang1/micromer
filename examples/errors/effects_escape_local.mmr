@@ -1,0 +1,10 @@
+// expect: a pointer to local 'x' escapes into a global; it would outlive the variable
+// The pointer type says p may escape, so the call stores &x.
+uint32_t:0:9:1* mut kept = 0;
+void keep(uint32_t:0:9:1* p) effects (p escapes, kept written) { kept = p; }
+usize_t main() {
+    void (*hold)(uint32_t:0:9:1* p) effects (p escapes, kept written) = keep;
+    uint32_t:0:9:1 x = 1;
+    hold(&x);
+    return 0;
+}

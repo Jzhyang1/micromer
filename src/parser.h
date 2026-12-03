@@ -75,7 +75,7 @@ private:
 
     static bool isBuiltinWord(const Token& t) {
         static const std::set<std::string> kws = {"void", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "usize_t", "struct",
-                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures"};
+                                                  "mut", "comut", "volatile", "if", "else", "while", "return", "in", "extends", "ensures", "effects"};
         return t.kind == Token::Ident && kws.count(t.text);
     }
     // `struct Foo` is also available as plain `Foo` once Foo has been mentioned.
@@ -266,8 +266,80 @@ private:
             names.push_back(n);
         }
         lastParamNames = names;
-        if (accept("ensures")) ensures(fn, names);
-        return fn;
+        fn->names = names;
+        for (;;) { // contracts, in either order
+            if (fn->ensures.empty() && accept("ensures")) ensures(fn, names);
+            else if (!fn->effects && accept("effects")) effects(fn);
+            else return fn;
+        }
+    }
+
+    // `effects (item, ...)`: everything the function may do beyond reading its arguments and
+    // frozen data; `effects ()` is none of it. An item is `*p written` / `*p read` (any pointee a
+    // parameter refers to: `a[]`, `*s.next`), `g written` / `g read` for a global, `p escapes`,
+    // `p escapes into *q`, `p returned`, or `unknown written` / `unknown read` for memory of
+    // unknown reach (any global, I/O).
+    void effects(const TypeP& fn) {
+        Summary d;
+        d.retOther = fn->base->kind == Type::Ptr; // a returned pointer may point anywhere
+        auto slot = [&](const std::string& label, bool pointee) -> std::optional<RefSlot> {
+            for (const RefSlot& r : refSlots(fn))
+                if (slotLabel(fn, r.id, pointee) == label) return r;
+            return std::nullopt;
+        };
+        // `*p`, `*s.next`, `a[]`, or (pointee = false) `p`, `s.next`, a global or `unknown`.
+        auto place = [&](bool& pointee) {
+            pointee = accept("*");
+            std::string label = ident("a parameter or global");
+            while (accept(".")) label += "." + ident("a field name");
+            if (!pointee && accept("[")) expect("]"), label += "[]", pointee = true;
+            return pointee && label.back() != ']' ? "*" + label : label;
+        };
+        expect("(");
+        for (bool first = true; !accept(")"); first = false) {
+            if (!first) expect(",");
+            bool pointee;
+            std::string label = place(pointee);
+            std::string verb = ident("'written', 'read', 'escapes' or 'returned'");
+            bool write = verb == "written", read = verb == "read";
+            if (pointee) {
+                auto r = slot(label, true);
+                if (!r) error("'" + label + "' is not what a parameter points to");
+                if (write && !r->pointee->comut) error("'" + label + "' can't be written through: it isn't 'comut'");
+                if (write) d.params.insert(r->id);
+                else if (read) d.readParams.insert(r->id);
+                else error("expected 'written' or 'read' after '" + label + "'");
+            } else if (auto r = slot(label, false)) {
+                Escape& e = d.escapes[r->id];
+                if (verb == "returned") {
+                    if (fn->base->kind != Type::Ptr) error("'" + label + "' can't be returned: the function doesn't return a pointer");
+                    e.ret = true;
+                } else if (verb != "escapes") {
+                    error("expected 'escapes' or 'returned' after '" + label + "'; for what it points to, write '*" + label + "'");
+                } else if (is("into")) {
+                    next();
+                    bool p;
+                    std::string q = place(p);
+                    auto into = p ? slot(q, true) : std::nullopt;
+                    if (!into) error("expected a parameter's pointee after 'into', such as '*q'");
+                    e.into.insert(into->id);
+                } else {
+                    e.global = true;
+                }
+            } else if (label == "unknown") {
+                if (write) d.writeUnknown = true;
+                else if (read) d.readUnknown = true;
+                else error("expected 'written' or 'read' after 'unknown'");
+            } else {
+                auto it = scopes[0].find(label);
+                if (it == scopes[0].end() || it->second.kind != Sym::Global) error("'" + label + "' is not a parameter or a global");
+                if (write && !it->second.type->mut) error("global '" + label + "' can't be written: it isn't 'mut'");
+                if (write) d.writeGlobals.insert(it->second.value);
+                else if (read) d.readGlobals.insert(it->second.value);
+                else error("expected 'written' or 'read' after '" + label + "'");
+            }
+        }
+        fn->effects = d;
     }
 
     // `ensures *p in lo:hi`, or several joined by `&&`, optionally in parentheses.
@@ -369,7 +441,7 @@ private:
     int addFunction(const std::string& name, const TypeP& t) {
         auto it = scopes[0].find(name);
         if (it != scopes[0].end() && it->second.kind == Sym::Func) return (int)it->second.value; // prototype seen
-        prog.funcs.push_back({name, t, {}, {}, nullptr, 0, {}});
+        prog.funcs.push_back({name, t, {}, {}, nullptr, 0, 0, {}});
         int idx = (int)prog.funcs.size() - 1;
         scopes[0][name] = {Sym::Func, makeType(Type::Ptr, 8, t), (uint64_t)idx};
         return idx;
@@ -378,11 +450,13 @@ private:
     void function(const std::string& name, const TypeP& t) {
         std::vector<std::string> paramNames = lastParamNames;
         int idx = addFunction(name, t);
-        if (!sameType(prog.funcs[idx].type, t)) error("'" + name + "' doesn't match its earlier declaration");
+        if (!sameType(prog.funcs[idx].type, t) || prog.funcs[idx].type->effects != t->effects)
+            error("'" + name + "' doesn't match its earlier declaration");
         if (accept(";")) return; // prototype only
 
         Function& f = prog.funcs[idx];
         f.type = t;
+        f.line = prevLine();
         f.paramNames = paramNames;
         f.paramOffsets.clear();
         curFn = idx;

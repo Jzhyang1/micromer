@@ -5,6 +5,7 @@ uint32_t:0:9:1 mut g = 3;
 uint32_t mut hits = 0;
 
 uint32_t:0:9:1 peek(uint32_t:0:9:1* p) { return *p; }
+uint32_t:0:9:1 peekCount(uint32_t:0:9:1* p) { hits = hits + 1; return *p; }
 uint32_t:0:18:1 sum(uint32_t:0:9:1 mut* a, uint32_t:0:9:1 mut* b) { return *a + *b; }
 void twice(uint32_t:1:4:1 comut* n) ensures *n in 2:8:2 { *n = *n * 2; }
 void keep(uint32_t:0:9:1* comut* slot, uint32_t:0:9:1* p) { *slot = p; }
@@ -17,6 +18,7 @@ usize_t main() {
     uint32_t:0:9:1 a = peek(&x);       // frozen for the call only
     x = 2;
     uint32_t:0:9:1 b = peek(&g);       // a mutable global, frozen for a callee that writes no globals
+    uint32_t:0:9:1 b2 = peekCount(&g); // or one that writes only other globals
     uint32_t:0:18:1 c = sum(&x, &x);   // read-only views may alias
 
     uint32_t:0:9:1 mut y = 1;
@@ -47,6 +49,6 @@ usize_t main() {
     uint32_t:0:9:1 mut* vy = &v.y;
     struct Vec* pv = &v;
     bump();                            // a global effect doesn't touch frozen or local data
-    print(a + b + c + d + *r + *f1 + *f2 + *r2 + e + *pn + h + pv->x + *vy); // 47
+    print(a + b + b2 + c + d + *r + *f1 + *f2 + *r2 + e + *pn + h + pv->x + *vy); // 50
     return 0;
 }

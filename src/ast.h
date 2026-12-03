@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -24,6 +25,46 @@ struct Cond {
 inline std::string condStr(const Cond& c, const std::string& param) {
     return (c.deref ? "*" : "") + param + " in " + rangeStr(c.range);
 }
+
+// Where a pointer parameter may end up after the call returns.
+struct Escape {
+    bool global = false;     // stored in a global (or memory of unknown reach)
+    bool ret = false;        // returned
+    std::set<size_t> into;   // stored into the pointee of these other parameters
+    bool any() const { return global || ret || !into.empty(); }
+    bool operator==(const Escape& o) const { return global == o.global && ret == o.ret && into == o.into; }
+};
+
+// Published effects of a function. It is effectless if it writes nothing outside its
+// own frame; otherwise it writes globals and/or the pointees of some pointer params.
+// A function type may also declare one (`effects (...)`): an upper bound on what it does.
+// Pointees are named by RefSlot id (`params`, `readParams`, `escapes`, `Escape::into`), so
+// a pointer field of a struct parameter has its own entry.
+// When `conds` is non-empty the function is conditionally effectless: if every
+// condition holds on entry it has no effects at all.
+struct Summary {
+    std::set<uint64_t> writeGlobals; // mutable globals it may write, by address
+    bool writeUnknown = false;       // it may write any global, or memory of unknown reach (I/O)
+    std::set<size_t> params;
+    std::vector<Cond> conds;
+    // What it reads that may change: mutable globals (by address), changing pointees of
+    // pointer/array params, or memory of unknown reach. Frozen and const data don't count.
+    std::set<uint64_t> readGlobals;
+    std::set<size_t> readParams;
+    bool readUnknown = false;
+    std::map<size_t, Escape> escapes; // by parameter index; absent: borrowed only
+    bool retOther = false;            // a returned pointer may point at something other than an argument
+    bool writesGlobals() const { return writeUnknown || !writeGlobals.empty(); }
+    bool writesGlobal(uint64_t addr) const { return writeUnknown || writeGlobals.count(addr); }
+    bool effectless() const { return !writesGlobals() && params.empty(); }
+    // Effectless and reads nothing that can change: same arguments, same result.
+    bool stateless() const { return effectless() && readGlobals.empty() && readParams.empty() && !readUnknown; }
+    bool operator!=(const Summary& o) const { return !(*this == o); }
+    bool operator==(const Summary& o) const {
+        return writeGlobals == o.writeGlobals && writeUnknown == o.writeUnknown && params == o.params && conds == o.conds && readGlobals == o.readGlobals &&
+               readParams == o.readParams && readUnknown == o.readUnknown && escapes == o.escapes && retOther == o.retOther;
+    }
+};
 
 // A struct's fields each take whole 8-byte slots (arrays inside are packed), so `size` is a
 // multiple of 8. A field's own `mut` says whether it can ever change; the struct's says
@@ -70,6 +111,9 @@ struct Type {
     // Func: what the function guarantees on return, ordered by parameter (`ensures *n in 2:32:2`).
     // For now only `*p in lo:hi` for a `comut` pointer to an int: its pointee's exit range.
     std::vector<Cond> ensures;
+    // Func: declared effects (`effects (...)`), an upper bound on its summary; absent: not declared.
+    std::optional<Summary> effects;
+    std::vector<std::string> names; // Func: parameter names, for messages only (may be empty)
     std::shared_ptr<StructDef> def; // Struct
     // Int only. A bounded int (`uint32_t:lo:hi:stride`) is a number confined to `range`
     // and checked statically; a plain int is a raw bit set that wraps.
@@ -175,6 +219,10 @@ inline bool sameType(const TypeP& a, const TypeP& b, bool checkMut = true, bool 
     return true;
 }
 
+inline std::string paramName(const TypeP& ft, size_t i) {
+    return i < ft->names.size() && !ft->names[i].empty() ? ft->names[i] : "#" + std::to_string(i + 1);
+}
+
 inline std::string intName(int size) {
     return size == 1 ? "uint8_t" : size == 2 ? "uint16_t" : size == 4 ? "uint32_t" : "uint64_t";
 }
@@ -195,7 +243,7 @@ inline std::string typeStr(const TypeP& t) {
         for (size_t i = 0; i < t->params.size(); i++) s += (i ? ", " : "") + typeStr(t->params[i]);
         s += ")";
         for (size_t i = 0; i < t->ensures.size(); i++)
-            s += (i ? " && " : " ensures ") + condStr(t->ensures[i], "#" + std::to_string(t->ensures[i].param + 1));
+            s += (i ? " && " : " ensures ") + condStr(t->ensures[i], paramName(t, t->ensures[i].param));
         return s;
     }
     s += t->comut ? " comut" : t->mut ? " mut" : "";
@@ -227,6 +275,17 @@ inline std::vector<RefSlot> refSlots(const TypeP& ft) {
                     r.push_back({slotId(i, l.off), i, l.off, l.type, l.type->base, l.inArray, l.path});
     }
     return r;
+}
+// How a summary names RefSlot `slot` of function type ft: what it points to (`*p`, `a[]`,
+// `*s.next`), or the pointer itself (`p`, `s.next`).
+inline std::string slotLabel(const TypeP& ft, size_t slot, bool pointee = true) {
+    for (const RefSlot& r : refSlots(ft)) {
+        if (r.id != slot) continue;
+        std::string n = paramName(ft, r.param) + r.path;
+        if (r.ptr->kind == Type::Array) return pointee ? n + "[]" : n;
+        return pointee ? "*" + n : n;
+    }
+    return "?";
 }
 
 // ---------- Expressions ----------
@@ -281,47 +340,13 @@ struct Stmt {
 
 // ---------- Program ----------
 
-// Where a pointer parameter may end up after the call returns.
-struct Escape {
-    bool global = false;     // stored in a global (or memory of unknown reach)
-    bool ret = false;        // returned
-    std::set<size_t> into;   // stored into the pointee of these other parameters
-    bool any() const { return global || ret || !into.empty(); }
-    bool operator==(const Escape& o) const { return global == o.global && ret == o.ret && into == o.into; }
-};
-
-// Published effects of a function. It is effectless if it writes nothing outside its
-// own frame; otherwise it writes globals and/or the pointees of some pointer params.
-// Pointees are named by RefSlot id (`params`, `readParams`, `escapes`, `Escape::into`), so
-// a pointer field of a struct parameter has its own entry.
-// When `conds` is non-empty the function is conditionally effectless: if every
-// condition holds on entry it has no effects at all.
-struct Summary {
-    bool global = false;
-    std::set<size_t> params;
-    std::vector<Cond> conds;
-    // What it reads that may change: mutable globals (by address), changing pointees of
-    // pointer/array params, or memory of unknown reach. Frozen and const data don't count.
-    std::set<uint64_t> readGlobals;
-    std::set<size_t> readParams;
-    bool readUnknown = false;
-    std::map<size_t, Escape> escapes; // by parameter index; absent: borrowed only
-    bool retOther = false;            // a returned pointer may point at something other than an argument
-    bool effectless() const { return !global && params.empty(); }
-    // Effectless and reads nothing that can change: same arguments, same result.
-    bool stateless() const { return effectless() && readGlobals.empty() && readParams.empty() && !readUnknown; }
-    bool operator==(const Summary& o) const {
-        return global == o.global && params == o.params && conds == o.conds && readGlobals == o.readGlobals &&
-               readParams == o.readParams && readUnknown == o.readUnknown && escapes == o.escapes && retOther == o.retOther;
-    }
-};
-
 struct Function {
     std::string name;
     TypeP type;                         // Func type
     std::vector<uint64_t> paramOffsets; // frame offset of each parameter
     std::vector<std::string> paramNames;
     StmtP body;                         // null for builtins
+    int line = 0;                       // of the definition
     uint64_t frameSize = 0;
     Summary summary;                    // filled in by the analyzer
 };

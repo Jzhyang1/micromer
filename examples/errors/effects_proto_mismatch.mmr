@@ -1,0 +1,5 @@
+// expect: 'f' doesn't match its earlier declaration
+uint32_t mut g = 0;
+void f() effects ();
+void f() effects (g written) { g = 1; }
+usize_t main() { return 0; }

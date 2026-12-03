@@ -1,0 +1,39 @@
+// Declared effects: `effects (...)` after the parameter list lists what a function may do
+// beyond reading its arguments and frozen data: the pointees and globals it may write or read,
+// and where its pointer parameters may go. A definition is checked against its list; a function
+// pointer type with a list is called as if that were the callee's summary.
+#include "lib/trusted.dmmr"
+
+uint32_t:0:9:1 mut g = 3;
+uint32_t mut hits = 0;
+uint32_t:0:9:1 limit = 7;
+uint32_t:0:9:1* mut kept = 0;
+
+void bump() effects (hits written, hits read) { hits = hits + 1; }
+uint32_t:0:9:1 peek(uint32_t:0:9:1* p) effects () { return *p; }
+void keep(uint32_t:0:9:1* p) effects (p escapes, kept written) { kept = p; }
+uint32_t:0:9:1* first(uint32_t:0:9:1* a, uint32_t:0:9:1* b) effects (a returned) { return a; }
+void twice(uint32_t:1:4 comut* n) ensures *n in 2:8:2 effects (*n written, *n read) { *n = *n * 2; }
+void report(uint64_t v) effects (unknown written) { print(v); }
+
+usize_t main() {
+    void (*tick)() effects (hits written, hits read) = bump;
+    uint32_t:0:9:1 (*look)(uint32_t:0:9:1* p) effects () = peek;
+    void (*hold)(uint32_t:0:9:1* p) effects (p escapes, kept written) = keep;
+    void (*dbl)(uint32_t:1:4 comut* n) ensures *n in 2:8:2 effects (*n written, *n read) = twice;
+    void (*log)(uint64_t v) effects (unknown written) = report;
+    tick();
+    tick();
+    quietTick();
+    uint32_t:0:9:1 mut x = 4;
+    uint32_t:0:9:1 a = look(&x);        // look has no effects: x is frozen only for the call
+    x = 3;
+    uint32_t:0:9:1 b = look(&g);        // and a mutable global may be frozen for it
+    hold(&limit);                       // p may escape, which is fine: limit never changes
+    uint32_t:0:9:1 y = 2;
+    uint32_t:0:9:1* r = first(&y, &x);  // a may be returned, so y is frozen for good
+    dbl(&x);
+    uint32_t:2:8:2 e = x;               // ensures through a function pointer
+    log(hits + a + b + *kept + *r + e); // 2 + 4 + 3 + 7 + 2 + 6 = 24
+    return 0;
+}

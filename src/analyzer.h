@@ -34,11 +34,23 @@ public:
 
     // Analyzes the program, fills in each Function::summary, and returns diagnostics.
     std::vector<std::string> run() {
-        for (auto& g : prog.globals) declare(globalVars, globalKey(g->addr), g->type, g->name);
+        for (auto& g : prog.globals) {
+            declare(globalVars, globalKey(g->addr), g->type, g->name);
+            for (const Leaf& l : leaves(g->type)) globalOwner[globalKey(g->addr) + (Key)l.off] = globalKey(g->addr);
+        }
         size_t n = prog.funcs.size();
         sums.assign(n, Summary{});
+        // Taken as declared: functions without a body (the builtin print does I/O), and those in
+        // a .dmmr file that declare their effects.
+        auto trusted = [&](size_t i) {
+            const Function& f = prog.funcs[i];
+            return !f.body || (f.type->effects && dangerous(f.line));
+        };
         for (size_t i = 0; i < n; i++)
-            if (!prog.funcs[i].body) sums[i].global = true; // builtin print does I/O
+            if (trusted(i)) {
+                if (prog.funcs[i].type->effects) sums[i] = *prog.funcs[i].type->effects;
+                else sums[i].writeUnknown = true;
+            }
 
         // Summaries depend on each other (and on themselves, through recursion): start from
         // "no effects" and re-summarize until nothing changes.
@@ -47,14 +59,14 @@ public:
         for (int round = 0; round < 32 && !stable; round++) {
             stable = true;
             for (size_t i = 0; i < n; i++) {
-                if (!prog.funcs[i].body) continue;
+                if (trusted(i)) continue;
                 Summary s = summarize(i);
                 if (!(s == sums[i])) sums[i] = s, stable = false;
             }
         }
         if (!stable)
             for (size_t i = 0; i < n; i++)
-                if (prog.funcs[i].body) sums[i] = topSummary(prog.funcs[i].type, true);
+                if (!trusted(i)) sums[i] = topSummary(prog.funcs[i].type, true);
         quiet = 0;
 
         // Reporting pass, with the final summaries.
@@ -62,8 +74,14 @@ public:
         vars.clear();
         State globalsInit;
         for (auto& g : prog.globals) exec(g.get(), globalsInit);
-        for (size_t i = 0; i < n; i++)
-            if (prog.funcs[i].body) analyze(i, {});
+        for (size_t i = 0; i < n; i++) {
+            const Function& f = prog.funcs[i];
+            if (!f.body) continue;
+            analyze(i, {});
+            if (f.type->effects) // a definition must stay within its declared effects
+                for (const std::string& u : uncovered(sums[i], *f.type->effects, f.type))
+                    err(f.line, "'" + f.name + "' " + u + ", which its 'effects' don't allow");
+        }
         for (size_t i = 0; i < n; i++) prog.funcs[i].summary = sums[i];
         return diags;
     }
@@ -72,7 +90,6 @@ public:
 
 private:
     Program& prog;
-    std::vector<Summary> sums;
 
     // Evaluate without reporting (used to look at sub-expressions while refining).
     Val pure(const Expr* e, const State& s) {
@@ -90,20 +107,6 @@ private:
     // Pointer and array parameters refer to the caller's memory.
     static bool isRef(const TypeP& t) {
         return t->kind == Type::Array || (t->kind == Type::Ptr && t->base->kind != Type::Func);
-    }
-
-    // What we must assume about a callee we can't see. Functions with escaping parameters
-    // can't be used as function pointers, so a call through one only borrows its arguments.
-    static Summary topSummary(const TypeP& ft, bool escapes = false) {
-        Summary s;
-        s.global = true;
-        s.readUnknown = true;
-        s.retOther = true;
-        for (const RefSlot& r : refSlots(ft)) {
-            if (r.pointee->comut) s.params.insert(r.id);
-            if (escapes) s.escapes[r.id].global = true;
-        }
-        return s;
     }
 
     void collectLocals(const Stmt* st) {
@@ -572,8 +575,7 @@ private:
         switch (e->kind) {
         case EK::Num: r.b = Bound::single(e->value); return r;
         case EK::Func:
-            if (!sums[e->value].escapes.empty())
-                err(e->line, "'" + e->name + "' lets a pointer parameter escape, so it can't be used as a function pointer");
+            r.fn = (int)e->value; // its summary is checked against the pointer type it is converted to
             return r;
         case EK::Local:
         case EK::Global:
@@ -765,7 +767,7 @@ private:
         if (callee->kind == EK::Func) idx = (int)callee->value;
         else eval(callee, s);
         std::string fname = idx >= 0 ? "'" + prog.funcs[idx].name + "'" : "function pointer";
-        Summary sum = idx >= 0 ? sums[idx] : topSummary(ft);
+        Summary sum = idx >= 0 ? sums[idx] : ft->effects ? *ft->effects : topSummary(ft);
         auto mode = [&](size_t slot) { // escaping = stored
             auto esc = sum.escapes.find(slot);
             return esc != sum.escapes.end() && esc->second.any() ? Mode::Store : Mode::Borrow;
@@ -818,9 +820,9 @@ private:
                                      " of " + fname + " may both point to " + nameOf(k) +
                                      "; a writable pointer argument must not alias another argument");
                 }
-                if (sum.global && !a.r.pointee->mut && isGlobal(k) && !stable(s, k))
+                if (!a.r.pointee->mut && isGlobal(k) && !stable(s, k) && sum.writesGlobal(globalAddr(k)))
                     err(e->line, a.label + " of " + fname + " freezes mutable global " + nameOf(k) + ", but " + fname +
-                                     " may write globals");
+                                     " may write it");
                 borrows.insert({k, &a});
             }
 
@@ -845,9 +847,10 @@ private:
         }
 
         Summary site = sum; // the callee's effects at this call site
-        if (sum.effectless() || (!sum.conds.empty() && satisfied(sum.conds, args, ft, s))) site.global = false, site.params.clear();
-        if (site.global) {
-            eff.global = true;
+        if (sum.effectless() || (!sum.conds.empty() && satisfied(sum.conds, args, ft, s))) site.writeGlobals.clear(), site.writeUnknown = false, site.params.clear();
+        if (site.writesGlobals()) {
+            eff.writeGlobals.insert(site.writeGlobals.begin(), site.writeGlobals.end());
+            eff.writeUnknown |= site.writeUnknown;
             clobber(s);
         }
         for (size_t j : site.params) {
@@ -863,7 +866,7 @@ private:
                     write(s, t, lt, out, strong && !isArray(t), e->line, true);
                 }
             if (p.unknown) {
-                eff.global = true;
+                eff.writeUnknown = true;
                 clobber(s);
             }
         }
