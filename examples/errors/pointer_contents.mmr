@@ -1,0 +1,6 @@
+// expect: 'x' may be 50:50:1, outside the pointer's range 0:10:1
+usize_t main() {
+    uint32_t:0:100:1 mut x = 50;
+    uint32_t:0:10:1 comut* p = &x;
+    return 0;
+}

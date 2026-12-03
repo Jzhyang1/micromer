@@ -1,0 +1,3 @@
+// expect: duplicate 'volatile'
+uint32_t volatile volatile x;
+usize_t main() { return 0; }

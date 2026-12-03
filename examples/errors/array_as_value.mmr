@@ -1,0 +1,2 @@
+// expect: an array cannot be used as a value
+usize_t main() { uint32_t a[2]; uint32_t* p = a; return 0; }

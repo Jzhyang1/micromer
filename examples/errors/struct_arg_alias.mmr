@@ -1,0 +1,9 @@
+// expect: field 'a' of argument 1 and field 'b' of argument 1 of 'copy' may both point to 'x'
+struct Two { uint32_t:0:9:1 comut* a; uint32_t:0:9:1 mut* b; };
+void copy(Two t) { *t.a = *t.b; }
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    Two t = {&x, &x};
+    copy(t);
+    return 0;
+}

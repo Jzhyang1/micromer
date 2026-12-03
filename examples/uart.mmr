@@ -1,0 +1,27 @@
+// Includes and trusted ".dmmr" files. `#include "file"` is resolved relative to the
+// including file and splices it in once. Everything declared in hw/uart.dmmr is trusted;
+// this file is checked as usual against those declarations.
+// no-c-run: the C version writes to real device addresses, so tests only compile it.
+#include "lib/digits.mmr"
+#include "hw/uart.dmmr"
+
+// writes global (unknown memory, through uart_data); reads unknown memory
+void send(uint32_t:0:9:1 digit) {
+    if (*uart_ready == 1) {          // 0:1, as uart_ready's type promises
+        *uart_data = digit + 48;     // checked: 48:57 fits the register's 0:255
+        sent = sent + 1;
+    }
+}
+
+usize_t main() {
+    uartInit();
+    Digits mut ds = {{0, 0, 0, 0}, 0};
+    push(&ds, readDial());           // the trusted return range is enough here
+    push(&ds, 7);
+    send(ds.d[0]);
+    send(ds.d[1]);
+    print(sent);                     // 2
+    print(*uart_data);               // the last byte written: 55 ('7')
+    print(addressOf(uart_data));     // 1073811460
+    return 0;
+}

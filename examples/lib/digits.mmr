@@ -1,0 +1,12 @@
+// A library file: included, never run on its own (tests/run.sh only runs examples/*.mmr).
+
+struct Digits { uint32_t:0:9:1 mut d[4]; uint32_t:0:4:1 mut len; };
+
+// Appends a digit if there is room: writes *ds, conditionally on nothing.
+void push(Digits comut* ds, uint32_t:0:9:1 x) {
+    uint32_t:0:4:1 n = ds->len;
+    if (n < 4) {
+        ds->d[n] = x;
+        ds->len = n + 1;
+    }
+}

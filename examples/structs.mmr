@@ -1,0 +1,64 @@
+// Structs. A field can change only if it is declared `mut` *and* what holds it is
+// writable: a `mut` variable, a `comut` pointee, or a writable array element. Each field
+// keeps its own range, and the checker tracks every field like a variable of its own.
+// `struct Vec` can also be written `Vec`. Structs are copied with `=`.
+
+struct Vec { uint32_t:0:100:1 mut x; uint32_t:0:100:1 mut y; };
+struct Body {
+    Vec mut pos;
+    uint8_t:0:9:1 mut tags[3];
+};
+struct Node { uint64_t v; struct Node* next; };   // read-only fields; a pointer to itself is fine
+
+struct Vec mut points[4] = {{1, 2}, {3, 4}};      // the rest start as 0
+
+// Writes the pointee: published as `writes *v`.
+void moveRight(struct Vec comut* v) {
+    if (v->x < 100) v->x = v->x + 1;               // narrows v->x like a variable
+}
+
+// Stateless: reads a frozen array of structs.
+usize_t total(struct Vec pts[4]) {
+    usize_t mut i = 0;
+    usize_t mut t = 0;
+    while (i < 4) {
+        t = t + pts[i].x + pts[i].y;
+        i = i + 1;
+    }
+    return t;
+}
+
+void bump(struct Vec comut pts[4], usize_t k) {
+    if (k < 4) {
+        if (pts[k].x < 100) pts[k].x = pts[k].x + 1;   // a fact about pts[k].x while k stays put
+    }
+}
+
+usize_t main() {
+    struct Vec mut a = {10, 20};
+    struct Vec mut b = a;                          // a copy
+    b.x = b.x + 5;
+    moveRight(&a);
+    print(a.x);                                    // 11
+    print(b.x);                                    // 15
+
+    struct Body mut body = {{1, 2}, {7}};
+    body.pos = b;
+    body.tags[2] = 9;
+    print(body.pos.x + body.tags[0] + body.tags[2]);   // 31
+
+    struct Node last = {2, 0};
+    struct Node first = {1, &last};                // freezes `last`
+    struct Node* mut p = &first;
+    usize_t mut sum = 0;
+    while (p != 0) {
+        sum = sum + p->v;
+        p = p->next;
+    }
+    print(sum);                                    // 3
+
+    print(total(points));                          // 10
+    bump(points, 1);
+    print(points[1].x);                            // 4
+    return 0;
+}

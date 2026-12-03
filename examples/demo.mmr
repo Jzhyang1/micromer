@@ -1,0 +1,78 @@
+// Everything is const unless marked. A qualifier applies to the thing on its left:
+//   uint32_t mut x         -> x can be reassigned
+//   uint32_t* p            -> *p is frozen: nothing can change it while p exists
+//   uint32_t mut* p        -> *p may change, but not through p (a read-only view)
+//   uint32_t comut* p      -> *p may change, and p may write it too
+//   uint32_t* mut p        -> p itself can be reassigned
+
+uint64_t mut calls = 0;
+
+uint32_t add(uint32_t a, uint32_t b) { return a + b; }
+uint32_t mul(uint32_t a, uint32_t b) { return a * b; }
+
+uint32_t apply(uint32_t (*op)(uint32_t, uint32_t), uint32_t x, uint32_t y) {
+    calls = calls + 1;
+    return op(x, y);
+}
+
+void increment(uint32_t comut* p) { *p = *p + 1; }
+
+void swap(uint16_t comut* a, uint16_t comut* b) {
+    uint16_t t = *a;
+    *a = *b;
+    *b = t;
+}
+
+uint64_t factorial(uint64_t n) {
+    if (n <= 1) return 1;
+    return n * factorial(n - 1);
+}
+
+// Sets every byte of an array.
+void fill(uint8_t comut buf[4], uint8_t value) {
+    usize_t mut i = 0;
+    while (i < 4) {
+        buf[i] = value;
+        i = i + 1;
+    }
+}
+
+usize_t main() {
+    uint32_t mut x = 41;
+    increment(&x);
+    print(x);                       // 42
+
+    uint8_t mut small = 250;
+    small = small + 10;
+    print(small);                   // 4 (wraps at 8 bits)
+
+    uint16_t mut a = 1;
+    uint16_t mut b = 2;
+    swap(&a, &b);
+    print(a * 10 + b);              // 21
+
+    uint32_t (* mut op)(uint32_t, uint32_t) = add;
+    print(apply(op, 6, 7));         // 13
+    op = mul;
+    print(apply(op, 6, 7));         // 42
+    print(calls);                   // 2
+
+    uint8_t mut bytes[4];
+    fill(bytes, 255);
+    print(bytes[0] + bytes[3]);     // 510
+
+    uint32_t* frozen = &x;          // freezes x: it can't be written from here on
+    print(*frozen);                 // 42
+
+    uint64_t mut i = 0;
+    uint64_t mut sum = 0;
+    while (i < 10) {
+        if (i % 2 == 0) sum = sum + i;
+        else sum = sum + 100;
+        i = i + 1;
+    }
+    print(sum);                     // 520
+
+    print(factorial(20));           // 2432902008176640000
+    return 0;
+}

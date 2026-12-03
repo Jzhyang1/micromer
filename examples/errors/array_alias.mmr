@@ -1,0 +1,3 @@
+// expect: may both point to 'a'
+void copy(uint32_t comut dst[2], uint32_t src[2]) { dst[0] = src[0]; }
+usize_t main() { uint32_t mut a[2]; copy(a, a); return 0; }

@@ -1,0 +1,6 @@
+// expect: only arrays can be indexed; pointer arithmetic is not supported
+uint32_t mut a[4];
+usize_t main() {
+    uint32_t mut* p = &a[0];
+    return p[1];
+}

@@ -1,0 +1,4 @@
+// expect: 'b' may be 0:100:1, outside the pointer's range 0:9:1
+uint32_t first(uint32_t:0:9:1 a[2]) { return a[0]; }
+uint32_t f(uint32_t:0:100:1 b[2]) { return first(b); }
+usize_t main() { return 0; }

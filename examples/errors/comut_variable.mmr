@@ -1,0 +1,2 @@
+// expect: 'comut' only applies to what a pointer or array parameter refers to; use 'mut' for variables
+usize_t main() { uint32_t comut x = 1; return 0; }

@@ -1,0 +1,2 @@
+// Included by include_error.mmr.
+uint32_t:0:9:1 ten() { return 10; }

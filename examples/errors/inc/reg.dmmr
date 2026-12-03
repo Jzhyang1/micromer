@@ -1,0 +1,2 @@
+// Included by dmmr_checked_use.mmr: trusted.
+uint32_t:0:9:1 comut* reg = 0x40000000;

@@ -1,0 +1,2 @@
+// expect: index into 'a' may be 4:4:1, outside 0:3:1
+usize_t main() { uint32_t a[4]; return a[4]; }

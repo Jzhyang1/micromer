@@ -1,0 +1,3 @@
+// expect: struct 'Shape' must be defined before a struct can extend it
+struct Square extends Shape { uint64_t side; };
+usize_t main() { return 0; }

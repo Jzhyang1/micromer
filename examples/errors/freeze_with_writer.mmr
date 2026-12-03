@@ -1,0 +1,2 @@
+// expect: cannot freeze 'x': a writable pointer to it was stored, and may still write it
+usize_t main() { uint32_t mut x = 1; uint32_t comut* w = &x; uint32_t* p = &x; return *p; }

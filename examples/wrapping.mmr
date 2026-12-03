@@ -1,0 +1,35 @@
+// Plain (unbounded) ints wrap at their width, literals are uint64_t, and the result of
+// an operator has the wider operand's width. --emit-c must reproduce all of it in C.
+uint64_t seed() { return 41; }
+uint64_t mut counter = seed() + 1;     // a global initialized by a call
+uint32_t mut lut[3] = {7, seed(), 9};
+uint64_t twice(uint64_t x) { return x * 2; }
+uint64_t (* mut op)(uint64_t) = twice;
+struct P { uint8_t mut a; uint16_t b; uint64_t (*f)(uint64_t); };
+
+usize_t main() {
+    uint8_t mut x = 200;
+    uint8_t mut y = x + x;            // wraps to 144 (both uint8: result uint8)
+    print(y);
+    print((x + x) > 255);             // 0: the uint8 sum wrapped first
+    print(x + 100);                   // 300: the literal is uint64_t
+    uint16_t mut m = 65535;
+    print(m * m);                     // uint16 result: 1
+    uint32_t mut w = 1;
+    print(w << 40);                   // uint32 result of a 64-bit shift: 0
+    print(w << 31);
+    print(~x);                        // uint8: 55
+    print(-w);                        // uint32: 4294967295
+    uint32_t mut int = 5;             // C keyword as a name
+    print(int + counter + lut[1]);    // 5 + 42 + 41
+    print(op(21));
+    struct P mut p = {250, 1000, twice};
+    p.a = p.a + 10;                   // 4
+    print(p.a);
+    print(p.f(p.b));
+    print(3 in uint32_t:1:9:2);
+    print(4 in uint32_t:1:9:2);
+    uint32_t:0:10:1 mut k = 3;
+    if (k in uint32_t:0:5:1) print(k * k);
+    return 0;
+}

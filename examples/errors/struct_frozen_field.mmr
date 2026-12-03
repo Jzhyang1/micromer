@@ -1,0 +1,8 @@
+// expect: 'v.y' is frozen by a stored 'T*' pointer
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec mut v = {1, 2};
+    struct Vec* p = &v;      // freezes every field of v
+    v.y = 3;
+    return p->x;
+}

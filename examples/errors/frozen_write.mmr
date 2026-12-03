@@ -1,0 +1,2 @@
+// expect: 'x' is frozen by a stored 'T*' pointer to it; it can't change any more
+usize_t main() { uint32_t mut x = 1; uint32_t* p = &x; x = 2; return *p; }

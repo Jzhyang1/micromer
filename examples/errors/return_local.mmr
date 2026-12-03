@@ -1,0 +1,3 @@
+// expect: a pointer to local 'x' is returned; it would outlive the variable
+uint32_t* bad() { uint32_t x = 1; return &x; }
+usize_t main() { return 0; }

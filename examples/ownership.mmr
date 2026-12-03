@@ -1,0 +1,57 @@
+// Pointer qualifiers, escapes, and element facts.
+//
+//   T* p        frozen: nothing can change *p while p exists. Taking &x freezes x, which
+//               requires that no writable pointer to x was ever stored.
+//   T mut* p    read-only view of data that may change
+//   T comut* p  writable view
+//
+// Functions publish where each pointer parameter may escape to (`--effects`). A call
+// whose parameter escapes treats the argument as stored: a frozen one stays frozen.
+
+uint32_t mut counter = 0;
+
+// Picks one of two borrowed pointers: "a escapes to return; b escapes to return".
+uint32_t* pick(uint32_t* a, uint32_t* b, uint32_t:0:1:1 first) {
+    if (first) return a;
+    return b;
+}
+
+// Remembers p in *slot: "p escapes to *slot".
+void keep(uint32_t* comut* slot, uint32_t* p) { *slot = p; }
+
+// Borrows a frozen pointer without keeping it: the caller's variable is frozen only
+// for the duration of the call.
+uint32_t look(uint32_t* p) { return *p; }
+
+// Reads a changing value through a read-only view; publishes "reads *p".
+uint32_t peek(uint32_t mut* p) { return *p; }
+
+// Stateless: same arguments, same result. Usable inside an array index fact.
+usize_t:0:3:1 slot(usize_t:0:7:1 k) { return k / 2; }
+
+usize_t main() {
+    uint32_t mut x = 10;
+    uint32_t mut y = 20;
+    x = x + 1;                          // fine: nothing points to x yet
+
+    uint32_t* chosen = pick(&x, &y, 1); // both arguments escape into `chosen`: x and y are now frozen
+    print(*chosen);                     // 11
+
+    uint32_t* mut held = 0;
+    uint32_t z = 7;                     // const: freezing it costs nothing
+    keep(&held, &z);
+    print(*held);                       // 7
+
+    uint32_t mut w = 1;
+    print(look(&w));                    // 1
+    w = 2;                              // fine again: look didn't keep the pointer
+
+    counter = 5;
+    print(peek(&counter));              // 5: a read-only view of a changing global is fine
+
+    uint32_t:0:9:1 mut a[4] = {1, 2, 3, 4};
+    usize_t:0:7:1 mut k = 5;
+    if (a[slot(k)] < 9) a[slot(k)] = a[slot(k)] + 1;   // narrowed: slot is stateless and k unchanged
+    print(a[2]);                        // 4
+    return 0;
+}

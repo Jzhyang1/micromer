@@ -1,0 +1,3 @@
+// expect: cannot convert a read-only pointer into a 'comut' one
+void f(uint32_t mut* p) { uint32_t comut* q = p; }
+usize_t main() { return 0; }

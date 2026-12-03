@@ -1,0 +1,8 @@
+// expect: cannot assign a whole struct Account: field 'id' is not 'mut'
+struct Account { uint64_t id; uint64_t mut balance; };
+usize_t main() {
+    Account mut a = {1, 0};
+    Account b = {2, 5};
+    a = b;                   // would change a.id
+    return 0;
+}

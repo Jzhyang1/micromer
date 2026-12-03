@@ -1,0 +1,4 @@
+// expect: 'Point' is already a variable or function; a struct can't share its name
+uint32_t Point;
+struct Point { uint32_t x; };
+usize_t main() { return 0; }

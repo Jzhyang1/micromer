@@ -1,0 +1,7 @@
+// expect: 'z' is pointed to with range 0:50:5; value may be 7:7:1
+usize_t main() {
+    uint32_t:0:100:1 mut z = 5;
+    uint32_t:0:50:5 comut* pz = &z;
+    z = 7;
+    return *pz;
+}

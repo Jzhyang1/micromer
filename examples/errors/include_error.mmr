@@ -1,0 +1,3 @@
+// expect: line 2 of
+#include "inc/bad.mmr"   // errors inside an included file name that file
+usize_t main() { return ten(); }

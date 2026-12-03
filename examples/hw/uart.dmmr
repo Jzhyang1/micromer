@@ -1,0 +1,23 @@
+// A ".dmmr" (dangerous) file: nothing in it is verified. Its declarations are trusted as
+// written, so this is where fixed addresses, raw conversions and hardware promises live.
+// Code that uses them from a normal .mmr file is still checked against these types.
+#include "../lib/digits.mmr"        // included once, even though uart.mmr includes it too
+
+// `volatile`: every access must really happen. Only --emit-c cares; the checks ignore it.
+uint32_t:0:255:1 comut volatile* uart_data = 0x40011004;   // a byte-wide transmit register
+uint32_t:0:1:1 mut volatile* uart_ready = 0x40011000;      // a status bit: read-only, may change
+uint64_t mut sent = 0;
+
+// Trusted: the hardware never reports more than 9.
+uint32_t:0:9:1 readDial() {
+    uint32_t mut volatile* dial = 0x40012000;
+    return *dial + 3;                // not verified
+}
+
+void uartInit() {
+    uint32_t comut volatile* status = 0x40011000;
+    *status = 1;                     // pretend the device came up
+}
+
+// Device addresses as plain numbers, for logging.
+uint64_t addressOf(uint32_t:0:255:1 comut volatile* reg) { return reg; }

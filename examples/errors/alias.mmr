@@ -1,0 +1,3 @@
+// expect: may both point to 'x'
+void two(uint32_t comut* a, uint32_t comut* b) { *a = *b; }
+usize_t main() { uint32_t mut x = 1; two(&x, &x); return 0; }

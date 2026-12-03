@@ -1,0 +1,9 @@
+// expect: expected struct W but found struct Vec
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+struct W { uint32_t mut a; };
+usize_t main() {
+    struct Vec v = {1, 2};
+    struct W mut w = {1};
+    w = v;
+    return 0;
+}

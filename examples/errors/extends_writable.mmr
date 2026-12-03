@@ -1,0 +1,9 @@
+// expect: a pointer to struct Square can only become a frozen 'struct Shape*'
+struct Shape { uint32_t:0:9:1 mut kind; };
+struct Square extends Shape { uint64_t mut side; };
+void reset(Shape comut* s) { s->kind = 0; }
+usize_t main() {
+    Square mut q = {1, 2};
+    reset(&q);
+    return 0;
+}

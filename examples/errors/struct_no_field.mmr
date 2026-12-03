@@ -1,0 +1,6 @@
+// expect: struct Vec has no field 'z'
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec v = {1, 2};
+    return v.z;
+}

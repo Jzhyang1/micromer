@@ -1,0 +1,5 @@
+// expect: argument 1 of 'peek' freezes mutable global 'g', but 'peek' may write globals
+uint32_t mut g = 1;
+uint32_t mut calls = 0;
+uint32_t peek(uint32_t* p) { calls = calls + 1; return *p; }
+usize_t main() { return peek(&g); }

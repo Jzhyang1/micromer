@@ -1,0 +1,3 @@
+// expect: struct 'N' is never defined
+struct N* p;
+usize_t main() { return 0; }

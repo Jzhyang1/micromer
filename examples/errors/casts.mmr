@@ -1,0 +1,3 @@
+// expect: casts are not supported
+uint8_t f(uint32_t r) { return (uint8_t)r; }
+usize_t main() { return 0; }

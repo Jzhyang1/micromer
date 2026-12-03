@@ -1,0 +1,3 @@
+// expect: cannot open
+#include "inc/nothere.mmr"
+usize_t main() { return 0; }

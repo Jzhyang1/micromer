@@ -1,0 +1,3 @@
+// expect: struct 'N' is not defined yet; only a pointer to it can be used here
+struct N { struct N inner; };
+usize_t main() { return 0; }

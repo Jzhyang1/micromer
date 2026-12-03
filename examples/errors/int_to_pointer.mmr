@@ -1,0 +1,5 @@
+// expect: incompatible types in assignment
+usize_t main() {
+    uint32_t mut* p = 0x40000000;   // only a .dmmr file may make a pointer from an int
+    return 0;
+}

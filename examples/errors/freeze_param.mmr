@@ -1,0 +1,3 @@
+// expect: cannot freeze '*p': the caller may still change it
+uint32_t f(uint32_t mut* p) { uint32_t* q = &*p; return *q; }
+usize_t main() { return 0; }

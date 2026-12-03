@@ -1,0 +1,6 @@
+// expect: 'p.x' starts as 0, which is outside uint32_t:1:9:1
+struct P { uint32_t:1:9:1 x; };
+usize_t main() {
+    struct P p;
+    return 0;
+}

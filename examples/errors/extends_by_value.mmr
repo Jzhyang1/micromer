@@ -1,0 +1,8 @@
+// expect: expected struct Shape but found struct Square
+struct Shape { uint32_t:0:9:1 mut kind; };
+struct Square extends Shape { uint64_t mut side; };
+uint32_t:0:9:1 kind(Shape s) { return s.kind; }
+usize_t main() {
+    Square q = {1, 2};
+    return kind(q);          // no slicing
+}

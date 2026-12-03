@@ -1,0 +1,2 @@
+// expect: 'x' starts as 0, which is outside uint32_t:1:10:1
+usize_t main() { uint32_t:1:10:1 x; return 0; }

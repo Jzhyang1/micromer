@@ -1,0 +1,8 @@
+// expect: cannot assign to a const value (declare it 'mut')
+struct Account { uint64_t id; uint64_t mut balance; };
+usize_t main() {
+    Account mut a = {7, 0};
+    a.balance = 10;          // fine: a and balance are both mut
+    a.id = 8;                // id isn't mut, so it never changes
+    return 0;
+}

@@ -1,0 +1,3 @@
+// expect: may go below 0
+uint32_t f(uint32_t:0:10:1 a) { return a - 1; }
+usize_t main() { return 0; }

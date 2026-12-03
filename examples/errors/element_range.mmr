@@ -1,0 +1,2 @@
+// expect: assignment to an element of 'a': value may be 10:10:1, outside uint32_t:0:9:1
+usize_t main() { uint32_t:0:9:1 mut a[2]; a[1] = 10; return 0; }

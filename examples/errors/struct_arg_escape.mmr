@@ -1,0 +1,10 @@
+// expect: a pointer to local 'x' escapes into a global
+struct Holder { uint64_t* p; };
+uint64_t* mut kept;
+void keep(Holder h) { kept = h.p; }   // publishes: h.p escapes to global
+usize_t main() {
+    uint64_t x = 1;
+    Holder h = {&x};
+    keep(h);
+    return 0;
+}

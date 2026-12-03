@@ -1,0 +1,2 @@
+// expect: the uninitialized elements of 'a' start as 0, which is outside uint32_t:1:9:1; initialize all 3 of them
+usize_t main() { uint32_t:1:9:1 a[3] = {1, 2}; return 0; }

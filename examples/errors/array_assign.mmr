@@ -1,0 +1,2 @@
+// expect: arrays cannot be assigned; assign their elements
+usize_t main() { uint32_t mut a[2]; uint32_t b[2]; a = b; return 0; }

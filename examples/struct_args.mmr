@@ -1,0 +1,37 @@
+// Structs passed by value are copied into the callee. Each pointer field gets its own
+// entry in the summary, just like a pointer parameter: what it writes through it, what
+// it reads through it, and where the pointer may escape.
+
+struct Range { uint32_t:0:9:1 mut lo; uint32_t:0:9:1 mut hi; };
+struct Job {
+    uint32_t:0:9:1 comut* out;   // written by the callee
+    uint32_t:0:9:1 mut* src;     // only read, but may change between calls
+    Range mut r;                 // plain data: copied
+    uint64_t* tag;
+};
+
+uint64_t* mut lastTag;
+
+// effectful, writes *j.out; reads *j.src; j.tag escapes to global
+void run(Job mut j) {
+    j.r.lo = 0;                  // changes only the callee's copy
+    if (*j.src in uint32_t:0:8:1) *j.out = *j.src + 1;
+    lastTag = j.tag;
+}
+
+// stateless: only looks at its copy
+uint64_t total(Range r) { return r.lo + r.hi; }
+
+uint64_t tagValue = 42;
+
+usize_t main() {
+    uint32_t:0:9:1 mut result = 0;
+    uint32_t:0:9:1 mut input = 6;
+    Job mut j = {&result, &input, {2, 7}, &tagValue};
+    run(j);
+    print(result);               // 7
+    print(j.r.lo);               // 2: the caller's copy is unchanged
+    print(total(j.r));           // 9
+    print(*lastTag);             // 42
+    return 0;
+}

@@ -1,0 +1,6 @@
+// expect: store through pointer: value may be 12:12:1, outside uint32_t:0:9:1
+#include "inc/reg.dmmr"
+usize_t main() {
+    *reg = 12;               // the trusted declaration says reg holds 0:9; this file is checked
+    return 0;
+}

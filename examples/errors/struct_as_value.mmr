@@ -1,0 +1,6 @@
+// expect: a struct cannot be used as a value here
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec v = {1, 2};
+    return v + 1;
+}

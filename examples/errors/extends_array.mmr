@@ -1,0 +1,8 @@
+// expect: expected an array struct Shape[2] but found struct Square[2]
+struct Shape { uint32_t:0:9:1 mut kind; };
+struct Square extends Shape { uint64_t mut side; };
+uint32_t:0:9:1 first(Shape s[2]) { return s[0].kind; }
+usize_t main() {
+    Square qs[2];
+    return first(qs);        // elements have different sizes
+}

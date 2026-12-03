@@ -1,0 +1,7 @@
+// expect: cannot assign to a const value (declare it 'mut')
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec v = {1, 2};
+    v.x = 3;                 // v isn't mut, so neither are its fields
+    return 0;
+}

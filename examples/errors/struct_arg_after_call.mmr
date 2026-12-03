@@ -1,0 +1,10 @@
+// expect: initializer of 'z': value may be 0:9:1, outside uint32_t:0:5:1
+struct Out { uint32_t:0:9:1 comut* p; };
+void fill(Out o) { *o.p = 9; }
+usize_t main() {
+    uint32_t:0:9:1 mut x = 1;
+    Out o = {&x};
+    fill(o);                 // writes *o.p, so x may now be anything in 0:9
+    uint32_t:0:5:1 z = x;
+    return z;
+}

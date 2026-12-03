@@ -1,0 +1,6 @@
+// expect: could write values outside 'x''s range 0:10:1
+usize_t main() {
+    uint32_t:0:10:1 mut x = 1;
+    uint32_t comut* p = &x;
+    return 0;
+}

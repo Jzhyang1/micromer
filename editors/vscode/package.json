@@ -1,0 +1,26 @@
+{
+  "name": "micromer-syntax",
+  "displayName": "micromer",
+  "description": "Syntax highlighting for micromer, a small C-like language with bounded uints",
+  "version": "0.0.1",
+  "publisher": "local",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "micromer",
+        "aliases": ["micromer"],
+        "extensions": [".mmr", ".dmmr"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "micromer",
+        "scopeName": "source.micromer",
+        "path": "./syntaxes/micromer.tmLanguage.json"
+      }
+    ]
+  }
+}

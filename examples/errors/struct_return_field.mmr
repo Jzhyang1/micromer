@@ -1,0 +1,7 @@
+// expect: a pointer to local 'v' is returned
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+uint32_t:0:9:1* f() {
+    struct Vec v = {1, 2};
+    return &v.x;
+}
+usize_t main() { return 0; }

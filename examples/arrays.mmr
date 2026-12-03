@@ -1,0 +1,48 @@
+// Fixed-size arrays. Every index is checked statically: it must provably lie in 0:N-1,
+// so narrow it first with `in`, a comparison, or a loop condition.
+// Array parameters keep their size and are passed by reference.
+
+uint32_t:0:9:1 mut digits[4] = {3, 1, 4, 1};
+uint64_t mut hist[10];
+
+// Effectless: only reads its array.
+usize_t sum(uint32_t:0:9:1 a[4]) {
+    usize_t mut total = 0;
+    usize_t mut i = 0;
+    while (i < 4) {             // narrows i to 0:3 inside the loop
+        total = total + a[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+// Writes its argument's elements: published as `writes a[]`.
+void bump(uint32_t:0:9:1 comut a[4], usize_t k) {
+    if (k in usize_t:0:3:1) {   // k is a plain value: check it before indexing
+        if (a[k] < 9) a[k] = a[k] + 1;   // the test narrows a[k] while k and a stay unchanged
+    }
+}
+
+// Writes a global array.
+void count(uint32_t:0:9:1 d) { hist[d] = hist[d] + 1; }
+
+usize_t main() {
+    print(sum(digits));                 // 9
+    bump(digits, 1);
+    bump(digits, 7);                    // out of range: the `in` check skips it
+    print(digits[1]);                   // 2
+    print(sum(digits));                 // 10
+
+    usize_t mut i = 0;
+    while (i < 4) {
+        count(digits[i]);
+        i = i + 1;
+    }
+    print(hist[1] * 100 + hist[3] * 10 + hist[4]);   // digits are {3, 2, 4, 1}: 111
+
+    // A pointer to an element points into the array.
+    uint32_t:0:9:1 comut* p = &digits[2];
+    *p = 7;
+    print(digits[2]);                   // 7
+    return 0;
+}

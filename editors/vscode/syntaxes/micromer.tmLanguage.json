@@ -1,0 +1,101 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "micromer",
+  "scopeName": "source.micromer",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#types" },
+    { "include": "#keywords" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.micromer", "match": "//.*$" },
+        { "name": "comment.block.micromer", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "match": "^\\s*(#\\s*include)\\s*(\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.micromer" },
+            "2": { "name": "string.quoted.double.include.micromer" }
+          }
+        }
+      ]
+    },
+    "types": {
+      "comment": "uint32_t, and bounded forms uint32_t:lo:hi[:stride] with an optional ->:lo:hi[:stride] exit range",
+      "patterns": [
+        {
+          "match": "\\b(uint8_t|uint16_t|uint32_t|uint64_t|usize_t)((?::\\s*\\w+){2,3})(?:\\s*(->)((?::\\s*\\w+){2,3}))?",
+          "captures": {
+            "1": { "name": "storage.type.micromer" },
+            "2": { "patterns": [{ "include": "#range" }] },
+            "3": { "name": "keyword.operator.arrow.micromer" },
+            "4": { "patterns": [{ "include": "#range" }] }
+          }
+        },
+        {
+          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.struct.micromer" },
+            "2": { "name": "entity.name.type.struct.micromer" }
+          }
+        },
+        { "name": "storage.type.micromer", "match": "\\b(void|uint8_t|uint16_t|uint32_t|uint64_t|usize_t)\\b" },
+        { "name": "storage.modifier.mut.micromer", "match": "\\b(co)?mut\\b" },
+        { "name": "storage.modifier.volatile.micromer", "match": "\\bvolatile\\b" }
+      ]
+    },
+    "range": {
+      "patterns": [
+        { "name": "punctuation.separator.range.micromer", "match": ":" },
+        { "name": "constant.numeric.range.micromer", "match": "\\w+" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.micromer", "match": "\\b(if|else|while|return)\\b" },
+        { "name": "storage.modifier.extends.micromer", "match": "\\bextends\\b" },
+        { "name": "keyword.operator.in.micromer", "match": "\\bin\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.micromer", "match": "\\b0[xX][0-9a-fA-F]+\\b" },
+        { "name": "constant.numeric.decimal.micromer", "match": "\\b[0-9]+\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "support.function.builtin.micromer", "match": "\\bprint(?=\\s*\\()" },
+        { "name": "entity.name.function.micromer", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.member.micromer", "match": "->|\\.(?=\\s*[A-Za-z_])" },
+        { "name": "keyword.operator.logical.micromer", "match": "&&|\\|\\||!(?!=)" },
+        { "name": "keyword.operator.comparison.micromer", "match": "==|!=|<=|>=|<|>" },
+        { "name": "keyword.operator.bitwise.micromer", "match": "<<|>>|&|\\||\\^|~" },
+        { "name": "keyword.operator.assignment.micromer", "match": "=" },
+        { "name": "keyword.operator.arithmetic.micromer", "match": "[-+*/%]" }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.terminator.statement.micromer", "match": ";" },
+        { "name": "punctuation.separator.comma.micromer", "match": "," },
+        { "name": "punctuation.section.brackets.micromer", "match": "\\[|\\]" },
+        { "name": "punctuation.section.braces.micromer", "match": "\\{|\\}" }
+      ]
+    }
+  }
+}

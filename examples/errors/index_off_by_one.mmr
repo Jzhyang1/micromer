@@ -1,0 +1,10 @@
+// expect: index into 'a' may be 0:4:1, outside 0:3:1
+usize_t main() {
+    uint32_t mut a[4];
+    usize_t mut i = 0;
+    while (i <= 4) {    // one too many
+        a[i] = i;
+        i = i + 1;
+    }
+    return 0;
+}

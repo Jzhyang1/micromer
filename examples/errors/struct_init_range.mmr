@@ -1,0 +1,6 @@
+// expect: initializer of 'v.y': value may be 12:12:1, outside uint32_t:0:9:1
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec v = {1, 12};
+    return 0;
+}

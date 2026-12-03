@@ -1,0 +1,9 @@
+// expect: initializer of 'y': value may be 0:100:1
+void touch(uint32_t:0:100:1 comut* n);
+usize_t main() {
+    uint32_t:0:100:1 mut x = 4;
+    void (*f)(uint32_t:0:100:1 comut*) = touch;
+    f(&x);                      // unknown callee: x goes back to its declared range
+    uint32_t:4:4:1 y = x;
+    return 0;
+}

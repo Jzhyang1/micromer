@@ -1,0 +1,8 @@
+// expect: may both point to 'v.y'
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+void f(struct Vec comut* a, uint32_t:0:9:1 mut* b) { a->x = *b; }
+usize_t main() {
+    struct Vec mut v = {1, 2};
+    f(&v, &v.y);
+    return 0;
+}

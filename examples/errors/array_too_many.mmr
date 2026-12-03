@@ -1,0 +1,2 @@
+// expect: too many initializers for uint32_t[2] (3)
+usize_t main() { uint32_t a[2] = {1, 2, 3}; return 0; }

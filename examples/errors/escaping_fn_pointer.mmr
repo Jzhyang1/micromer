@@ -1,0 +1,4 @@
+// expect: 'keep' lets a pointer parameter escape, so it can't be used as a function pointer
+uint32_t* mut held = 0;
+void keep(uint32_t* p) { held = p; }
+usize_t main() { void (*f)(uint32_t*) = keep; return 0; }

@@ -1,0 +1,6 @@
+// expect: expected a name but found 'Point'
+struct Point { uint32_t x; };
+usize_t main() {
+    uint32_t Point = 1;      // Point is a type name
+    return 0;
+}

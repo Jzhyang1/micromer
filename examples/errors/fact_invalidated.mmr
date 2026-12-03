@@ -1,0 +1,9 @@
+// expect: assignment to an element of 'a': value may be 1:10:1, outside uint32_t:0:9:1
+// After k changes, the test on a[k] says nothing about the new a[k].
+void bump(uint32_t:0:9:1 comut a[4], usize_t:0:3:1 mut k) {
+    if (a[k] < 9) {
+        k = 3 - k;
+        a[k] = a[k] + 1;
+    }
+}
+usize_t main() { return 0; }

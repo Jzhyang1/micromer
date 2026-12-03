@@ -1,0 +1,8 @@
+// expect: store may put 7:7:1 into 'v.x', whose range is 0:5:1
+struct Vec { uint32_t:0:9:1 mut x; uint32_t:0:9:1 mut y; };
+usize_t main() {
+    struct Vec mut v = {1, 2};
+    uint32_t:0:5:1 comut* q = &v.x;   // pins v.x to 0:5
+    v.x = 7;
+    return *q;
+}

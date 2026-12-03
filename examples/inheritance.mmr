@@ -1,0 +1,23 @@
+// `struct B extends A` starts with A's fields, as if an A were embedded first with its
+// braces left out. A B* can be passed where a frozen A* is expected; the callee then
+// sees (and freezes, for the call) only the A part. Pointer arithmetic doesn't exist, so
+// an A* can never be moved off the start of the B it came from.
+
+struct Shape { uint32_t:0:9:1 mut kind; uint64_t mut area; };
+struct Square extends Shape { uint64_t mut side; };
+struct Tile extends Square { uint8_t mut color; };
+
+Square unit = {1, 1, 1};                       // kind, area, side: brace-elided
+
+uint64_t areaOf(Shape* s) { return s->area; }   // stateless: the pointee is frozen
+
+usize_t main() {
+    Tile mut t = {2, 9, 3, 7};
+    t.side = 5;
+    print(areaOf(&unit) + areaOf(&t) + t.side);   // 1 + 9 + 5 = 15
+    t.kind = 4;                                // t was frozen only for the call
+    Shape* s = &t;                             // stored: t's Shape part stays frozen
+    t.color = 1;                               // its own fields are still writable
+    print(s->kind + t.color);                  // 5
+    return 0;
+}

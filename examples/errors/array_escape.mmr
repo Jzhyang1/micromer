@@ -1,0 +1,4 @@
+// expect: a pointer to local 'a' escapes into a global; it would outlive the variable
+uint32_t comut* mut keep = 0;
+void stash(uint32_t comut a[2]) { keep = &a[0]; }
+usize_t main() { uint32_t mut a[2]; stash(a); return 0; }

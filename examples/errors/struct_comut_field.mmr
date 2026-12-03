@@ -1,0 +1,3 @@
+// expect: field 'p' can be 'mut', but 'comut' only applies to what a pointer refers to
+struct S { uint32_t* comut p; };
+usize_t main() { return 0; }

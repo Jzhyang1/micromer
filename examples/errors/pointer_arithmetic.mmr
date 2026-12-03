@@ -1,0 +1,7 @@
+// expect: pointer arithmetic is not supported; use an array and index it
+uint32_t mut a[4];
+usize_t main() {
+    uint32_t mut* p = &a[0];
+    uint32_t mut* q = p + 1;
+    return 0;
+}

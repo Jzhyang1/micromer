@@ -1,0 +1,8 @@
+// expect: initializer of 'y': value may be 2:32:2, outside uint32_t:0:10:1
+void twice(uint32_t:1:16:1->:2:32:2 comut* n) { *n = *n * 2; }
+usize_t main() {
+    uint32_t:0:100:1 mut x = 4;
+    twice(&x);
+    uint32_t:0:10:1 y = x;
+    return 0;
+}

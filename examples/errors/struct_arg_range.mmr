@@ -1,0 +1,8 @@
+// expect: 'x' may be 7:7:1, outside the pointer's range 0:5:1
+struct R { uint32_t:0:5:1 mut* p; };
+uint64_t get(R r) { return *r.p; }
+usize_t main() {
+    uint32_t:0:9:1 mut x = 7;
+    R r = {&x};              // stored: only the static type is checked here
+    return get(r);           // borrowed by the call: x must be inside 0:5
+}

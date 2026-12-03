@@ -1,0 +1,5 @@
+// expect: a pointer to local 'x' escapes into a global; it would outlive the variable
+// stash publishes "p escapes to global", so passing it a local's address would dangle.
+uint32_t comut* mut keep = 0;
+void stash(uint32_t comut* p) { keep = p; }
+usize_t main() { uint32_t mut x = 1; stash(&x); return 0; }

@@ -1,0 +1,62 @@
+// Bounded uints and effect summaries.
+//
+//   uint32_t:lo:hi:stride   a number in {lo, lo+stride, ..., hi}   (stride defaults to 1)
+//   uint32_t                a plain bit set: wraps, never checked
+//
+// Arithmetic on two bounded values is checked statically (overflow, going below 0,
+// dividing by a range containing 0). `x in T` is a runtime test that also narrows x.
+// A pointer parameter may declare how it changes its pointee: `T:in-range->:out-range*`.
+// Run with --effects to see each function's published summary.
+
+uint64_t mut slow_calls = 0;
+
+// Doubles *n: goes in as 1..16, comes out as an even number in 2..32.
+void twice(uint32_t:1:16:1->:2:32:2 comut* n) { *n = *n * 2; }
+
+// Effectless when x is already small; otherwise it records into a global.
+uint32_t:0:100:1 clamp(uint32_t x) {
+    if (x in uint32_t:0:100:1) return x;
+    slow_calls = slow_calls + 1;
+    return 100;
+}
+
+// Pure. k * 10 is 0:90:10, which fits the even return range.
+usize_t:0:90:2 tens(usize_t:0:9:1 k) { return k * 10; }
+
+usize_t main() {
+    // Narrowing with `in`, then a call whose effect on x is published.
+    uint32_t:0:100:1 mut x = 7;
+    if (x in uint32_t:1:16:1) {
+        twice(&x);
+        uint32_t:2:32:2 even = x;   // known: x is now even and in 2..32
+        print(even);                // 14
+    }
+
+    // Loop counters are narrowed by the loop condition.
+    usize_t:0:10:1 mut i = 0;
+    usize_t mut acc = 0;
+    while (i < 10) {
+        acc = acc + tens(i);        // i is 0..9 here
+        i = i + 1;
+    }
+    print(acc);                     // 450
+
+    // Plain values must be checked before they can become bounded.
+    if (acc in usize_t:0:1000:1) {
+        usize_t:0:500:1 half = acc / 2;
+        print(half);                // 225
+    }
+
+    // clamp(42) satisfies clamp's condition, so this call has no effects.
+    print(clamp(42));               // 42
+    print(clamp(1000));             // 100
+    print(slow_calls);              // 1
+
+    // A stored pointer must be at least as restrictive as its target, and pins it:
+    // every later write to z must fit the pointer's range too.
+    uint32_t:0:100:1 mut z = 5;
+    uint32_t:0:50:5 comut* pz = &z;
+    *pz = 45;
+    print(z);                       // 45
+    return 0;
+}

@@ -1,0 +1,6 @@
+// expect: assignment to an element of 'a': value may be 1:10:1, outside uint32_t:0:9:1
+// pos reads a mutable global, so pos() may differ between calls: no fact about a[pos()].
+usize_t:0:3:1 mut cursor = 0;
+usize_t:0:3:1 pos() { return cursor; }
+void bump(uint32_t:0:9:1 comut a[4]) { if (a[pos()] < 9) a[pos()] = a[pos()] + 1; }
+usize_t main() { return 0; }

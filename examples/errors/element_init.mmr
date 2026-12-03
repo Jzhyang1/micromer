@@ -1,0 +1,2 @@
+// expect: element 1 of 'a': value may be 12:12:1, outside uint8_t:0:9:1
+usize_t main() { uint8_t:0:9:1 a[3] = {1, 12, 3}; return 0; }

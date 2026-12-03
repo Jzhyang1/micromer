@@ -1,0 +1,4 @@
+// expect: 'x' may be 0:100:1, outside the pointer's range 1:16:1
+void twice(uint32_t:1:16:1->:2:32:2 comut* n) { *n = *n * 2; }
+void h(uint32_t:0:100:1 mut x) { twice(&x); }
+usize_t main() { return 0; }
